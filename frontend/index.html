@@ -1,148 +1,545 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Sealed-Bid Auction · Team 21</title>
-  <meta name="description" content="DApp đấu giá kín Commit-Reveal trên Ganache: commit hash, reveal, withdraw, quản trị và nhật ký sự kiện thời gian thực." />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f5e41'/%3E%3Cpath d='M9 21h14v2H9zm2.5-3.5L18 11l2.5 2.5-6.5 6.5H11.5z' fill='%23f6f4ef'/%3E%3C/svg%3E" />
+  <title>Sealed-Bid Auction · Commit-Reveal Web3 DApp (Team 21)</title>
+  <meta
+    id="meta-description"
+    name="description"
+    content="Production EIP-1193 MetaMask DApp for Sealed-Bid Commit-Reveal Auction and Open English Auction comparison on Ethereum / Ganache."
+  />
+  <link
+    rel="icon"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f5e41'/%3E%3Cpath d='M9 21h14v2H9zm2.5-3.5L18 11l2.5 2.5-6.5 6.5H11.5z' fill='%23f6f4ef'/%3E%3C/svg%3E"
+  />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
   <link rel="stylesheet" href="src/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
+          <rect x="3.5" y="9" width="13" height="8" rx="2" />
+          <path d="M6.5 9V6.5a3.5 3.5 0 0 1 7 0V9" />
+        </svg>
+      </span>
       <div class="brand-text">
-        <span class="brand-title">Sealed-Bid Auction</span>
-        <span class="brand-sub">Team 21 · Commit-Reveal Protocol</span>
+        <span class="brand-title" data-i18n="brand.title">Sealed-Bid Auction</span>
+        <span class="brand-sub" data-i18n="brand.subtitle">Team 21 · Commit-Reveal Protocol</span>
       </div>
     </div>
-    <div class="wallet">
-      <span id="network-status" class="pill pill-muted">Chưa kết nối</span>
-      <span id="role-badge" class="pill pill-muted">Chưa chọn vai trò</span>
-      <span id="wallet-address" class="mono">—</span>
-      <select id="role-selector" aria-label="Chọn vai trò ví Ganache">
-        <option value="0">Role 0 · Owner / Beneficiary (Auctioneer)</option>
-        <option value="1">Role 1 · Bidder A (Standard)</option>
-        <option value="2">Role 2 · Bidder B (Standard)</option>
-        <option value="3">Role 3 · Bidder C / Guest (Restricted)</option>
-      </select>
-      <button id="btn-connect" class="btn btn-primary" type="button">Kết nối MetaMask</button>
+
+    <div class="topbar-controls">
+      <div class="lang-switch" role="group" aria-label="Interface language switcher" data-i18n-aria="aria.langSwitcher">
+        <button id="btn-lang-en" class="lang-btn is-active" type="button" aria-pressed="true">EN</button>
+        <button id="btn-lang-vi" class="lang-btn" type="button" aria-pressed="false">VI</button>
+      </div>
+
+      <div class="wallet">
+        <span id="network-status" class="pill pill-muted">Read-Only · Ganache</span>
+        <span id="role-badge" class="pill pill-muted">Read-Only</span>
+        <div id="wallet-chip" class="wallet-chip">
+          <span id="wallet-address" class="mono">Not connected</span>
+          <span
+            id="wallet-balance"
+            class="wallet-balance mono"
+            title="Active wallet ETH balance on Ganache"
+            data-i18n-title="wallet.balanceTitle"
+            hidden
+          >0.0000 ETH</span>
+        </div>
+        <button id="btn-connect" class="btn btn-primary" type="button" data-i18n="wallet.connect">
+          Connect MetaMask
+        </button>
+      </div>
     </div>
   </header>
 
   <main class="container">
+    <section id="connection-banner" class="alert-banner" role="region" aria-live="polite" hidden>
+      <div class="alert-content">
+        <strong id="connection-banner-title" class="alert-title"></strong>
+        <p id="connection-banner-body" class="alert-body"></p>
+      </div>
+      <button id="btn-switch-network" class="btn btn-primary" type="button" data-i18n="banner.switchBtn" hidden>
+        Switch Network to Ganache 1337
+      </button>
+    </section>
+
     <section class="hero">
-      <div class="hero-eyebrow">ETHEREUM SMART CONTRACT · SOLIDITY 0.8.24 · PULL-PAYMENT</div>
-      <h1>Đấu giá kín hai pha Commit-Reveal</h1>
-      <p class="muted">Giá thật được phong bì mật mã ngoài chuỗi bằng hàm băm <code>keccak256(value, secret, bidder, auction)</code> cho tới pha Reveal. Lưu secret cẩn thận — mất secret đồng nghĩa mất cọc.</p>
+      <div class="hero-eyebrow" data-i18n="hero.eyebrow">
+        ETHEREUM SMART CONTRACTS · SOLIDITY 0.8.24 · EIP-1193 METAMASK
+      </div>
+      <h1 data-i18n="hero.title">Two-Phase Commit-Reveal Sealed-Bid Auction</h1>
+      <p class="muted">
+        <span data-i18n="hero.descBefore">
+          True bid valuations remain cryptographically sealed off-chain inside
+        </span>
+        <code>keccak256(value, secret, bidder, auction)</code>
+        <span data-i18n="hero.descAfter">
+          until the Reveal window opens. Back up your 32-byte secret carefully — unrevealed deposits are forfeited at settlement.
+        </span>
+      </p>
     </section>
 
-    <section class="card status" aria-label="Trạng thái phiên">
-      <div class="stat-item">
-        <div class="label">Pha hiện tại</div>
-        <div id="phase-label" class="phase">Bidding</div>
-      </div>
-      <div class="stat-item">
-        <div class="label">Thời gian còn lại</div>
-        <div id="countdown" class="mono big">—</div>
-      </div>
-      <div class="stat-item">
-        <div class="label">Giá cao nhất đã reveal</div>
-        <div id="highest-bid" class="mono big">0.0 ETH</div>
-      </div>
-      <div class="stat-item">
-        <div class="label">Người dẫn đầu</div>
-        <div id="highest-bidder" class="mono small">Chưa có (0x0)</div>
-      </div>
-      <div class="stat-item">
-        <div class="label">Cọc chưa mở (Unrevealed)</div>
-        <div id="unrevealed-deposits" class="mono small">0.0 ETH</div>
-      </div>
-      <div class="stat-item">
-        <div class="label">Trạng thái cam kết của bạn</div>
-        <div id="my-bid-status" class="mono small">Chưa có cam kết (0 ETH)</div>
-      </div>
-      <div class="stat-item stat-wide">
-        <div class="label">Địa chỉ hợp đồng (SealedBidAuction)</div>
-        <div id="contract-address" class="mono small">—</div>
-      </div>
-    </section>
+    <div class="tabs-bar" role="tablist" aria-label="Auction protocol views" data-i18n-aria="aria.auctionTabs">
+      <button
+        id="tab-sealed"
+        class="tab-btn is-active"
+        role="tab"
+        type="button"
+        aria-selected="true"
+        aria-controls="panel-sealed"
+        tabindex="0"
+      >
+        <span class="tab-title" data-i18n="tabs.sealedTitle">Sealed-Bid Auction</span>
+        <span class="tab-tag mono" data-i18n="tabs.sealedTag">Commit-Reveal</span>
+      </button>
+      <button
+        id="tab-english"
+        class="tab-btn"
+        role="tab"
+        type="button"
+        aria-selected="false"
+        aria-controls="panel-english"
+        tabindex="-1"
+      >
+        <span class="tab-title" data-i18n="tabs.englishTitle">Open English Auction</span>
+        <span class="tab-tag mono" data-i18n="tabs.englishTag">Baseline Comparison</span>
+      </button>
+    </div>
 
-    <div class="grid">
-      <section class="card" aria-labelledby="commit-title">
-        <h2 id="commit-title">1 · Commit (Nộp cam kết kín)</h2>
-        <label for="commit-value">Giá bid thật (ETH)</label>
-        <input id="commit-value" type="number" min="0" step="0.001" placeholder="1.5" />
-        <label for="commit-deposit">Tiền cọc gửi kèm (ETH, ≥ giá bid; lớn hơn để che giá)</label>
-        <input id="commit-deposit" type="number" min="0" step="0.001" placeholder="3.0" />
-        <label for="commit-secret">Secret ngẫu nhiên (bytes32)</label>
-        <div class="row">
-          <input id="commit-secret" class="mono" type="text" placeholder="0x…" spellcheck="false" />
-          <button id="btn-generate-secret" class="btn" type="button">Tạo</button>
+    <!-- ============================================================
+         TAB 1: SEALED-BID AUCTION (SealedBidAuction)
+         ============================================================ -->
+    <div id="panel-sealed" class="tab-panel" role="tabpanel" aria-labelledby="tab-sealed">
+      <nav
+        id="sealed-stepper"
+        class="stepper"
+        aria-label="Sealed-Bid Auction lifecycle phases"
+        data-i18n-aria="aria.phaseStepper"
+      >
+        <ol class="stepper-list">
+          <li id="step-bidding" class="step-item is-active">
+            <span class="step-num mono">01</span>
+            <div class="step-body">
+              <span class="step-title" data-i18n="stepper.step1Title">Bidding (Commit)</span>
+              <span class="step-desc" data-i18n="stepper.step1Desc">Lock cryptographic hash + ETH deposit</span>
+            </div>
+          </li>
+          <li id="step-reveal" class="step-item">
+            <span class="step-num mono">02</span>
+            <div class="step-body">
+              <span class="step-title" data-i18n="stepper.step2Title">Reveal</span>
+              <span class="step-desc" data-i18n="stepper.step2Desc">Disclose true bid &amp; 32-byte secret</span>
+            </div>
+          </li>
+          <li id="step-ended" class="step-item">
+            <span class="step-num mono">03</span>
+            <div class="step-body">
+              <span class="step-title" data-i18n="stepper.step3Title">Settlement (Ended)</span>
+              <span class="step-desc" data-i18n="stepper.step3Desc">Finalize payout &amp; pull-payment refunds</span>
+            </div>
+          </li>
+        </ol>
+      </nav>
+
+      <section id="sealed-result-banner" class="result-banner" aria-live="polite" hidden>
+        <div class="result-main">
+          <div id="sealed-result-eyebrow" class="result-eyebrow">AUCTION RESULT</div>
+          <div id="sealed-result-title" class="result-title"></div>
+          <p id="sealed-result-sub" class="result-sub"></p>
         </div>
-        <label>Commitment Hash (tính ngoài chuỗi)</label>
-        <output id="commit-hash" class="mono hash">—</output>
-        <div class="row">
-          <button id="btn-commit" class="btn btn-primary" type="button">Gửi commit</button>
-          <button id="btn-download-secret" class="btn" type="button">Tải file secret</button>
+        <span id="sealed-result-pill" class="pill pill-ok"></span>
+      </section>
+
+      <section
+        class="card status"
+        aria-label="Sealed-Bid Auction live metrics"
+        data-i18n-aria="aria.sealedStatus"
+      >
+        <div class="stat-item">
+          <div class="label" data-i18n="status.currentPhase">Current Phase</div>
+          <div class="phase-wrap">
+            <span id="phase-label" class="phase">Bidding</span>
+            <span id="paused-badge" class="pill pill-warn" data-i18n="phases.paused" hidden>Paused</span>
+          </div>
+        </div>
+        <div class="stat-item">
+          <div class="label" data-i18n="status.timeRemaining">Live Countdown</div>
+          <div id="countdown" class="mono big">—</div>
+        </div>
+        <div class="stat-item">
+          <div class="label" data-i18n="status.highestRevealedBid">Highest Revealed Bid</div>
+          <div id="highest-bid" class="mono big">0.0 ETH</div>
+        </div>
+        <div class="stat-item">
+          <div class="label" data-i18n="status.leadingBidder">Leading Bidder</div>
+          <div id="highest-bidder" class="mono small">No bids yet (0x0)</div>
+        </div>
+        <div class="stat-item">
+          <div class="label" data-i18n="status.unrevealedDeposits">Unrevealed Deposits</div>
+          <div id="unrevealed-deposits" class="mono small">0.0 ETH</div>
+        </div>
+        <div class="stat-item">
+          <div class="label" data-i18n="status.myCommitmentStatus">Your Commitment Status</div>
+          <div id="my-bid-status" class="mono small">Connect MetaMask to view</div>
+        </div>
+        <div class="stat-item stat-wide stat-addresses">
+          <div class="addr-block">
+            <div class="label" data-i18n="status.sealedContractAddr">SealedBidAuction Contract</div>
+            <div id="contract-address" class="mono small">—</div>
+          </div>
+          <div class="addr-block">
+            <div class="label" data-i18n="status.beneficiaryAddr">Beneficiary Address</div>
+            <div id="beneficiary-address" class="mono small">—</div>
+          </div>
         </div>
       </section>
 
-      <section class="card" aria-labelledby="reveal-title">
-        <h2 id="reveal-title">2 · Reveal (Mở giá công khai)</h2>
-        <label for="reveal-value">Giá bid đã cam kết (ETH)</label>
-        <input id="reveal-value" type="number" min="0" step="0.001" placeholder="1.5" />
-        <label for="reveal-secret">Secret (bytes32)</label>
-        <input id="reveal-secret" class="mono" type="text" placeholder="0x…" spellcheck="false" />
-        <div class="row">
-          <button id="btn-reveal" class="btn btn-primary" type="button">Reveal</button>
-          <button id="btn-load-secret" class="btn" type="button">Điền từ bản lưu</button>
-        </div>
-      </section>
+      <div class="grid">
+        <section id="card-commit" class="card" aria-labelledby="commit-title">
+          <h2 id="commit-title" data-i18n="sealed.commitTitle">1 · Commit Sealed Bid</h2>
+          <p class="card-note" data-i18n="sealed.commitNote">
+            Send an ETH deposit greater than or equal to your true bid to mask your valuation on-chain.
+          </p>
 
-      <section class="card" aria-labelledby="withdraw-title">
-        <h2 id="withdraw-title">3 · Kết thúc &amp; Rút tiền</h2>
-        <div class="label">Số dư chờ rút (pendingReturns)</div>
-        <div id="pending-returns" class="mono big">0.0 ETH</div>
-        <p class="card-note">Áp dụng mẫu thiết kế Pull-Payment (CEI + <code>nonReentrant</code>): người bị vượt giá, người thắng hoàn cọc dư và Beneficiary tự rút tiền an toàn.</p>
-        <div class="row">
-          <button id="btn-withdraw" class="btn btn-primary" type="button">Withdraw</button>
-          <button id="btn-auction-end" class="btn" type="button">auctionEnd()</button>
+          <label for="commit-value" data-i18n="sealed.trueBidLabel">True Bid Value (ETH)</label>
+          <input
+            id="commit-value"
+            type="number"
+            min="0"
+            step="any"
+            inputmode="decimal"
+            placeholder="1.50"
+            data-i18n-placeholder="sealed.trueBidPlaceholder"
+          />
+
+          <label for="commit-deposit" data-i18n="sealed.depositLabel">
+            Deposit Sent (ETH, &gt;= true bid to mask valuation)
+          </label>
+          <input
+            id="commit-deposit"
+            type="number"
+            min="0"
+            step="any"
+            inputmode="decimal"
+            placeholder="3.00"
+            data-i18n-placeholder="sealed.depositPlaceholder"
+          />
+
+          <label for="commit-secret" data-i18n="sealed.secretLabel">Random 32-Byte Secret (bytes32)</label>
+          <div class="row">
+            <input
+              id="commit-secret"
+              class="mono"
+              type="text"
+              placeholder="0x… (64 hex characters)"
+              data-i18n-placeholder="sealed.secretPlaceholder"
+              spellcheck="false"
+              autocomplete="off"
+            />
+            <button id="btn-generate-secret" class="btn" type="button" data-i18n="sealed.generateBtn">
+              Generate
+            </button>
+          </div>
+
+          <div class="label" data-i18n="sealed.hashLabel">Off-Chain Commitment Hash Preview</div>
+          <output id="commit-hash" class="mono hash">
+            Connect MetaMask to bind your bidder address into the hash
+          </output>
+
+          <div class="row card-actions">
+            <button id="btn-commit" class="btn btn-primary" type="button" data-i18n="sealed.commitBtn">
+              Submit Commit
+            </button>
+            <button id="btn-download-secret" class="btn" type="button" data-i18n="sealed.exportSecretBtn">
+              Export Secret (.json)
+            </button>
+          </div>
+        </section>
+
+        <section id="card-reveal" class="card" aria-labelledby="reveal-title">
+          <h2 id="reveal-title" data-i18n="sealed.revealTitle">2 · Reveal Sealed Bid</h2>
+          <p class="card-note" data-i18n="sealed.revealNote">
+            Submit the exact true bid value and 32-byte secret committed during Phase 1 before the Reveal deadline expires.
+          </p>
+
+          <label for="reveal-value" data-i18n="sealed.revealValueLabel">Committed Bid Value (ETH)</label>
+          <input
+            id="reveal-value"
+            type="number"
+            min="0"
+            step="any"
+            inputmode="decimal"
+            placeholder="1.50"
+            data-i18n-placeholder="sealed.revealValuePlaceholder"
+          />
+
+          <label for="reveal-secret" data-i18n="sealed.revealSecretLabel">Committed Secret (bytes32)</label>
+          <input
+            id="reveal-secret"
+            class="mono"
+            type="text"
+            placeholder="0x… (64 hex characters)"
+            data-i18n-placeholder="sealed.revealSecretPlaceholder"
+            spellcheck="false"
+            autocomplete="off"
+          />
+
+          <p id="saved-secret-hint" class="helper-hint">
+            Connect MetaMask to check saved secrets for your account
+          </p>
+
+          <div class="row">
+            <button id="btn-load-secret" class="btn" type="button" data-i18n="sealed.autoFillBtn">
+              Auto-Fill Saved Secret
+            </button>
+            <button id="btn-import-secret" class="btn" type="button" data-i18n="sealed.importSecretBtn">
+              Import Secret (.json)
+            </button>
+            <input id="import-secret-file" type="file" accept=".json,application/json" hidden />
+          </div>
+
+          <div class="row card-actions">
+            <button id="btn-reveal" class="btn btn-primary" type="button" data-i18n="sealed.revealBtn">
+              Reveal Bid
+            </button>
+          </div>
+        </section>
+
+        <section id="card-withdraw" class="card" aria-labelledby="withdraw-title">
+          <h2 id="withdraw-title" data-i18n="sealed.withdrawTitle">
+            3 · Settlement &amp; Pull-Payment Withdrawal
+          </h2>
+
+          <div class="label" data-i18n="sealed.pendingReturnsLabel">
+            Withdrawable Balance (pendingReturns)
+          </div>
+          <div id="pending-returns" class="mono big">0.0 ETH</div>
+
+          <p class="card-note" data-i18n="sealed.withdrawNote">
+            Follows Checks-Effects-Interactions + nonReentrant Pull-Payment: outbid bidders, winners reclaiming excess deposit, and the Beneficiary withdraw independently.
+          </p>
+          <p id="sealed-finalize-hint" class="helper-hint">
+            Unlocks automatically once the Reveal phase concludes.
+          </p>
+
+          <div class="row card-actions">
+            <button id="btn-withdraw" class="btn btn-primary" type="button" data-i18n="sealed.withdrawBtn">
+              Withdraw Funds
+            </button>
+            <button id="btn-auction-end" class="btn" type="button" data-i18n="sealed.finalizeBtn" disabled>
+              Finalize Auction
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <section id="governance-section" class="card admin-card" aria-labelledby="admin-title">
+        <div class="admin-header">
+          <div class="section-head-row">
+            <h2 id="admin-title" data-i18n="sealed.govTitle">Contract Governance (onlyOwner)</h2>
+            <span id="owner-auth-badge" class="pill pill-muted">Owner Only</span>
+          </div>
+          <p class="card-note" data-i18n="sealed.govNote">
+            Emergency controls restricted on-chain to the contract Owner. Pausing halts commitBid and revealBid while keeping withdraw() open; Cancel Auction is strictly limited to the Bidding phase.
+          </p>
+        </div>
+
+        <div class="gov-bar">
+          <div class="gov-owner">
+            <span class="label" data-i18n="sealed.ownerAddressLabel">On-Chain Owner</span>
+            <span id="owner-address" class="mono small">—</span>
+          </div>
+          <div class="row gov-actions">
+            <button id="btn-pause" class="btn" type="button" data-i18n="sealed.pauseBtn" disabled>
+              Pause
+            </button>
+            <button id="btn-unpause" class="btn" type="button" data-i18n="sealed.unpauseBtn" disabled>
+              Unpause
+            </button>
+            <button id="btn-cancel" class="btn btn-danger" type="button" data-i18n="sealed.cancelBtn" disabled>
+              Cancel Auction
+            </button>
+          </div>
         </div>
       </section>
     </div>
 
-    <section class="card admin-card" aria-labelledby="admin-title">
-      <div class="admin-header">
-        <h2 id="admin-title">4 · Quản trị Hợp đồng &amp; Tua Thời gian Demo (Local Ganache / Hardhat)</h2>
-        <p class="card-note">Các hàm quản trị yêu cầu quyền <code>onlyOwner</code> (Role 0). Bộ tua thời gian gửi lệnh <code>evm_increaseTime</code> + <code>evm_mine</code> trực tiếp tới nút RPC cục bộ để kiểm thử chuyển pha.</p>
-      </div>
-      <div class="admin-grid">
-        <div class="admin-group">
-          <div class="label">Quản trị khẩn cấp (Owner Access Control)</div>
-          <div class="row">
-            <button id="btn-pause" class="btn" type="button">Tạm dừng · pause()</button>
-            <button id="btn-unpause" class="btn" type="button">Tiếp tục · unpause()</button>
-            <button id="btn-cancel" class="btn btn-danger" type="button">Hủy phiên · cancelAuction()</button>
-          </div>
+    <!-- ============================================================
+         TAB 2: OPEN ENGLISH AUCTION (EnglishAuction — Baseline)
+         ============================================================ -->
+    <div id="panel-english" class="tab-panel" role="tabpanel" aria-labelledby="tab-english" hidden>
+      <aside id="english-callout" class="callout-banner">
+        <div class="callout-title" data-i18n="english.calloutTitle">
+          Protocol Contrast · Why Commit-Reveal Matters
         </div>
-        <div class="admin-group">
-          <div class="label">Điều khiển pha thời gian (Local RPC Time-Travel)</div>
-          <div class="row">
-            <button id="btn-advance-reveal" class="btn" type="button">Tua tới Pha Reveal</button>
-            <button id="btn-advance-end" class="btn" type="button">Tua tới Pha Ended</button>
-          </div>
-        </div>
-      </div>
-    </section>
+        <p class="callout-body" data-i18n="english.calloutBody">
+          Open English bids broadcast exact valuations on-chain immediately via msg.value, exposing bidders to mempool front-running and last-block sniping. Sealed-Bid Auction conceals valuations inside cryptographic commitments until the Reveal phase.
+        </p>
+      </aside>
 
-    <section class="card" aria-labelledby="log-title">
-      <h2 id="log-title">5 · Nhật ký sự kiện thời gian thực (On-Chain Events)</h2>
-      <ol id="event-log" class="log"><li class="empty">Chưa có sự kiện.</li></ol>
+      <section id="english-result-banner" class="result-banner" aria-live="polite" hidden>
+        <div class="result-main">
+          <div id="english-result-eyebrow" class="result-eyebrow">AUCTION RESULT</div>
+          <div id="english-result-title" class="result-title"></div>
+          <p id="english-result-sub" class="result-sub"></p>
+        </div>
+        <span id="english-result-pill" class="pill pill-ok"></span>
+      </section>
+
+      <section
+        id="english-status"
+        class="card status"
+        aria-label="Open English Auction live metrics"
+        data-i18n-aria="aria.englishStatus"
+      >
+        <div class="stat-item">
+          <div class="label" data-i18n="status.currentPhase">Current Phase</div>
+          <div id="english-phase-label" class="phase">Bidding</div>
+        </div>
+        <div class="stat-item">
+          <div class="label" data-i18n="status.timeRemaining">Live Countdown</div>
+          <div id="english-countdown" class="mono big">—</div>
+        </div>
+        <div class="stat-item">
+          <div class="label" data-i18n="status.currentHighestBid">Current Highest Bid</div>
+          <div id="english-highest-bid" class="mono big">0.0 ETH</div>
+        </div>
+        <div class="stat-item">
+          <div class="label" data-i18n="status.leadingBidder">Leading Bidder</div>
+          <div id="english-highest-bidder" class="mono small">No bids yet (0x0)</div>
+        </div>
+        <div class="stat-item">
+          <div class="label" data-i18n="status.minIncrement">Minimum Increment</div>
+          <div id="english-min-increment" class="mono small">0.01 ETH</div>
+        </div>
+        <div class="stat-item">
+          <div class="label" data-i18n="status.minNextBid">Minimum Next Bid</div>
+          <div id="english-min-next-bid" class="mono small">—</div>
+        </div>
+        <div class="stat-item stat-wide stat-addresses">
+          <div class="addr-block">
+            <div class="label" data-i18n="status.englishContractAddr">EnglishAuction Contract</div>
+            <div id="english-contract-address" class="mono small">—</div>
+          </div>
+          <div class="addr-block">
+            <div class="label" data-i18n="status.beneficiaryAddr">Beneficiary Address</div>
+            <div id="english-beneficiary-address" class="mono small">—</div>
+          </div>
+        </div>
+      </section>
+
+      <div id="english-grid" class="grid grid-two">
+        <section id="card-english-bid" class="card" aria-labelledby="english-bid-title">
+          <h2 id="english-bid-title" data-i18n="english.bidTitle">1 · Place Open Bid</h2>
+          <p class="card-note" data-i18n="english.bidNote">
+            Every bid is publicly visible immediately. A valid bid must meet or exceed Minimum Next Bid; the previous leader's ETH is credited to pendingReturns.
+          </p>
+
+          <label for="english-bid-amount" data-i18n="english.bidAmountLabel">Public Bid Amount (ETH)</label>
+          <div class="row">
+            <input
+              id="english-bid-amount"
+              type="number"
+              min="0"
+              step="any"
+              inputmode="decimal"
+              placeholder="1.00"
+              data-i18n-placeholder="english.bidAmountPlaceholder"
+            />
+            <button id="btn-english-min-fill" class="btn" type="button" data-i18n="english.minFillBtn">
+              Fill Min Next Bid
+            </button>
+          </div>
+
+          <div class="row card-actions">
+            <button id="btn-english-bid" class="btn btn-primary" type="button" data-i18n="english.placeBidBtn">
+              Place Open Bid
+            </button>
+          </div>
+        </section>
+
+        <section id="card-english-withdraw" class="card" aria-labelledby="english-withdraw-title">
+          <h2 id="english-withdraw-title" data-i18n="english.withdrawTitle">
+            2 · Settlement, Withdrawal &amp; Governance
+          </h2>
+
+          <div class="label" data-i18n="english.pendingReturnsLabel">
+            Withdrawable Balance (pendingReturns)
+          </div>
+          <div id="english-pending-returns" class="mono big">0.0 ETH</div>
+
+          <p class="card-note" data-i18n="english.withdrawNote">
+            Outbid participants and the Beneficiary (after finalization) claim funds safely via pull-payment withdraw().
+          </p>
+          <p id="english-finalize-hint" class="helper-hint">
+            Unlocks automatically once the Bidding phase concludes.
+          </p>
+
+          <div class="row">
+            <button
+              id="btn-english-withdraw"
+              class="btn btn-primary"
+              type="button"
+              data-i18n="english.withdrawBtn"
+            >
+              Withdraw Outbid Refund / Payout
+            </button>
+            <button id="btn-english-end" class="btn" type="button" data-i18n="english.finalizeBtn" disabled>
+              Finalize Auction
+            </button>
+          </div>
+
+          <div class="inline-governance">
+            <div class="section-head-row">
+              <span class="label" data-i18n="english.ownerControlsLabel">
+                Owner Governance (Bidding Phase Only)
+              </span>
+              <span id="english-owner-auth-badge" class="pill pill-muted">Owner Only</span>
+            </div>
+            <div class="gov-inline-row">
+              <div class="gov-owner">
+                <span class="label" data-i18n="sealed.ownerAddressLabel">On-Chain Owner</span>
+                <span id="english-owner-address" class="mono small">—</span>
+              </div>
+              <button
+                id="btn-english-cancel"
+                class="btn btn-danger"
+                type="button"
+                data-i18n="english.cancelBtn"
+                disabled
+              >
+                Cancel Auction
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- ============================================================
+         REAL-TIME ON-CHAIN EVENT LEDGER
+         ============================================================ -->
+    <section id="event-log-section" class="card" aria-labelledby="log-title">
+      <div class="section-head-row log-header">
+        <h2 id="log-title" data-i18n="events.title">Real-Time On-Chain Event Ledger</h2>
+        <div class="log-badges">
+          <span id="event-log-contract" class="pill pill-muted mono">SealedBidAuction</span>
+          <span id="event-count" class="pill pill-ok mono">0 events</span>
+        </div>
+      </div>
+      <ol id="event-log" class="log">
+        <li class="empty" data-i18n="events.empty">No on-chain events recorded for this contract yet.</li>
+      </ol>
     </section>
   </main>
 
