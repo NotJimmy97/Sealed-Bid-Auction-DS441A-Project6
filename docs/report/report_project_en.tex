@@ -1,0 +1,401 @@
+% DS 441 A: Blockchain - Team 21 - Project 6 Report
+% Duy Tan University, Da Nang
+% Compile with LuaLaTeX or XeLaTeX (2 passes for TikZ cover border & references)
+\documentclass[11pt]{article}
+
+% ==========================================
+% MATHEMATICAL TYPESETTING
+% ==========================================
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{mathtools}
+
+% ==========================================
+% FONT & TYPOGRAPHY (Works on both Overleaf XeLaTeX & local pdfLaTeX)
+% ==========================================
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[utf8]{inputenc}
+  \usepackage[T1]{fontenc}
+  \usepackage{lmodern}
+  \usepackage{tgtermes}
+  \renewcommand{\ttdefault}{lmtt}
+\else
+  \usepackage{fontspec}
+  \setmainfont{TeX Gyre Termes} % Times New Roman equivalent (XeLaTeX / LuaLaTeX)
+  \setmonofont[Scale=0.84]{DejaVu Sans Mono}
+\fi
+
+% ==========================================
+% LAYOUT & GEOMETRY
+% ==========================================
+\usepackage{geometry}
+\geometry{a4paper, margin=2.0cm}
+\usepackage{setspace}
+\setstretch{1.10}
+\usepackage{titlesec}
+\titlespacing*{\section}{0pt}{10pt plus 2pt minus 2pt}{4pt plus 1pt}
+\titlespacing*{\subsection}{0pt}{7pt plus 2pt minus 1pt}{3pt plus 1pt}
+\usepackage{enumitem}
+\setlist{nosep, leftmargin=1.5em, topsep=3pt, itemsep=2pt}
+\setlength{\emergencystretch}{2em}
+\let\oldtexttt\texttt
+\renewcommand{\texttt}[1]{{\small\oldtexttt{#1}}}
+
+% ==========================================
+% GRAPHICS, TABLES & FLOATS
+% ==========================================
+\usepackage{graphicx}
+\graphicspath{{./}{docs/report/}}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{caption}
+\captionsetup{font=small, labelfont=bf, skip=5pt}
+
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, calc}
+
+% ==========================================
+% HYPERLINKS & CROSS-REFERENCES
+% ==========================================
+\usepackage[hidelinks, pdfpagelabels=false]{hyperref}
+
+\definecolor{vaultGreen}{HTML}{2F5E41}
+\definecolor{vaultTint}{HTML}{EDF4EF}
+\definecolor{slateBorder}{HTML}{555555}
+\definecolor{warnTint}{HTML}{F9ECE7}
+\definecolor{warnInk}{HTML}{8E3B2B}
+
+\begin{document}
+
+% ---------------- TITLE PAGE (EXACT DTU TEMPLATE) ----------------
+\begin{titlepage}
+    % Professional double-line page border frame
+    \begin{tikzpicture}[remember picture, overlay]
+        % Outer thick line
+        \draw[line width=1.5pt]
+            ([xshift=1.5cm, yshift=-1.5cm]current page.north west)
+            rectangle
+            ([xshift=-1.5cm, yshift=1.5cm]current page.south east);
+        % Inner thin line
+        \draw[line width=0.5pt]
+            ([xshift=1.6cm, yshift=-1.6cm]current page.north west)
+            rectangle
+            ([xshift=-1.6cm, yshift=1.6cm]current page.south east);
+    \end{tikzpicture}
+
+    \begin{center}
+        \vspace*{0.2cm}
+
+        \Large
+        DUY TAN UNIVERSITY
+
+        Faculty of Information Technology
+
+        \vspace{0.6cm}
+
+        \includegraphics[width=0.32\textwidth]{Logo_dtu_footer.png}
+
+        \vspace{0.8cm}
+
+        \Huge
+        \textbf{GROUP PROJECT REPORT}
+
+        \vspace{0.5cm}
+
+        \Large
+        DS 441 A: Blockchain
+
+        \vspace{0.8cm}
+
+        \LARGE
+        \textbf{Project 6: Decentralized Commit-Reveal Sealed-Bid Auction on Ethereum}
+
+        \vspace{1cm}
+
+        \large
+        Team: 21
+
+        \vspace{0.4cm}
+
+        \begin{tabular}{ll}
+        Nguy\~{\^e}n Nh\d{\^a}t T\'u & 29211438698\\
+        Ph\d{a}m Minh To\`an & 29211460545\\
+        \end{tabular}
+
+        \vfill
+
+        \large
+        \textit{Design, Smart Contract Architecture, Security Considerations, and EVM Gas Analysis}
+
+        \vspace{0.8cm}
+
+        Da Nang, 2026
+
+        \vspace*{0.2cm}
+    \end{center}
+\end{titlepage}
+
+\setcounter{page}{1}
+
+% ---------------- HEADER METADATA ----------------
+\begin{center}
+    {\Large\textbf{Commit-Reveal Sealed-Bid Auction vs.\ Open English Auction on Ethereum}}\\[4pt]
+    {\small\textbf{Team 21:} Nguy\~{\^e}n Nh\d{\^a}t T\'u (\texttt{29211438698}) $\cdot$ Ph\d{a}m Minh To\`an (\texttt{29211460545})}\\
+    {\small\textbf{Toolchain:} Solidity \texttt{0.8.24} (Optimizer \texttt{200} runs, EVM \texttt{paris}) $\cdot$ OpenZeppelin \texttt{5.x} $\cdot$ Hardhat \texttt{2.22} $\cdot$ Ethers.js \texttt{v6} $\cdot$ MetaMask $\cdot$ Ganache (\texttt{1337})}
+\end{center}
+\vspace{-4pt}
+\hrule
+\vspace{6pt}
+
+% ---------------- SECTION 1 ----------------
+\section{Introduction and Problem Motivation}
+Public blockchains enforce radical transparency: every pending transaction broadcasts its calldata and attached Ether (\texttt{msg.value}) to a global mempool prior to block inclusion. While transparency enables trustless verification, it undermines naive on-chain auctions. In a standard open ascending \textbf{English Auction}, broadcasting cleartext bids exposes honest participants to three structural vulnerabilities:
+\begin{enumerate}
+    \item \textbf{Mempool Front-Running and MEV}: Searchers and block builders observe a pending bid $v$ in the mempool and insert a competing bid $v + \Delta$ with higher priority gas fees ahead of the victim in the same block.
+    \item \textbf{Last-Block Sniping}: Rational bidders withhold valuations until the final seconds before \texttt{biddingEnd}, degrading price discovery into a network-latency and gas-bidding race.
+    \item \textbf{Valuation Leakage and Anchoring}: Early bids reveal private pricing signals to competitors, encouraging free-riding and emotional overbidding (\textit{winner's curse}).
+\end{enumerate}
+
+To reconcile \textbf{verifiable on-chain execution} with \textbf{pre-deadline bid confidentiality}, we design and implement \texttt{SealedBidAuction}, a first-price sealed-bid auction governed by a two-phase cryptographic \textbf{Commit-Reveal} protocol and settled exclusively via the \textbf{Pull-Payment} pattern. Alongside it, we implement a baseline \texttt{EnglishAuction} contract to perform a controlled empirical comparison across security, game-theoretic behavior, user experience, and EVM gas consumption.
+
+% ---------------- SECTION 2 ----------------
+\section{Protocol Design and Comparison with Open English Auction}
+
+\subsection{Domain-Separated Commitments, Deposit Masking, and Forfeiture}
+A \texttt{SealedBidAuction} instance progresses across three deterministic phases bounded by immutable Unix timestamps \texttt{biddingEnd} and \texttt{revealEnd}:
+\begin{enumerate}
+    \item \textbf{Bidding Phase (\texttt{block.timestamp < biddingEnd})}: Off-chain, the bidder generates a 256-bit cryptographically random salt (\texttt{secret}) via Web Crypto CSPRNG and computes a domain-separated commitment hash:
+    {\small\begin{equation}
+        \text{commitment} = \text{keccak256}\!\left(\text{abi.encodePacked}(\text{uint256 }v,\ \text{bytes32 }s,\ \text{address }\text{msg.sender},\ \text{address(this)})\right)
+    \end{equation}}
+    where $v$ is \texttt{value} and $s$ is \texttt{secret}. The bidder calls \texttt{commitBid(commitment)} with \texttt{msg.value = deposit} (at most one commitment per wallet). Because \texttt{msg.value} is publicly visible on Ethereum, enforcing \texttt{deposit == value} would immediately leak exact bids. Allowing \textbf{\texttt{deposit >= value}} (e.g., locking \texttt{3.0 ETH} for a \texttt{1.5 ETH} bid) conceals the true valuation behind an upper bound. Binding \texttt{msg.sender} prevents \textbf{commit-copying attacks} (where an adversary copies Alice's hash in \texttt{Bidding} and replays Alice's \texttt{(value, secret)} once disclosed in \texttt{Reveal}), while binding \texttt{address(this)} prevents cross-contract replay. Because all four packed arguments have static byte widths ($32 + 32 + 20 + 20 = 104$ bytes), \texttt{abi.encodePacked} is immune to dynamic-boundary hash collisions.
+    \item \textbf{Reveal Phase (\texttt{biddingEnd <= block.timestamp < revealEnd})}: Each bidder submits \texttt{revealBid(value, secret)}. The contract recomputes the hash, verifies \texttt{deposit >= value}, marks the bid revealed, and subtracts \texttt{deposit} from \texttt{unrevealedDeposits}. If \texttt{value > highestBid} (strict inequality breaking ties deterministically in favor of the earlier revealer), the displaced leader's previous \texttt{highestBid} is credited to \texttt{pendingReturns[previousLeader]}, the leader state updates, and excess collateral \texttt{deposit - value} is immediately credited to \texttt{pendingReturns[msg.sender]}. Non-winning valid reveals receive their full \texttt{deposit} in \texttt{pendingReturns[msg.sender]}.
+    \item \textbf{Settlement and Non-Reveal Forfeiture (\texttt{block.timestamp >= revealEnd})}: Any account may invoke \texttt{auctionEnd()} once to settle the auction, crediting \texttt{highestBid + unrevealedDeposits} to the beneficiary's \texttt{pendingReturns} balance and zeroing \texttt{unrevealedDeposits}. \textbf{Forfeiting unrevealed deposits} deters the \textit{selective non-reveal ("free option") attack}---preventing strategic bidders from submitting high commitments across Sybil wallets and revealing only when rival bids make winning profitable---while ensuring zero ETH remains permanently stranded. To protect honest users from secret loss, the DApp saves \texttt{\{value, secret, commitment\}} in \texttt{localStorage} prior to signing and supports \texttt{.json} backup export/import.
+\end{enumerate}
+
+\subsection{Comparative Evaluation: \texttt{SealedBidAuction} vs.\ \texttt{EnglishAuction}}
+Both contracts implement \texttt{IAuction}, enforce \texttt{Ownable} emergency cancellation strictly before \texttt{biddingEnd}, and settle funds through \texttt{pendingReturns} + \texttt{withdraw()}. Table~\ref{tab:comparison} summarizes their trade-offs.
+
+\begin{table}[H]
+\centering
+\caption{Architectural and Economic Comparison: Sealed-Bid vs.\ Open English Auction}
+\label{tab:comparison}
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{3.1cm}XX}
+\toprule
+Dimension & \texttt{SealedBidAuction} (Commit-Reveal) & \texttt{EnglishAuction} (Open Baseline) \\
+\midrule
+On-Chain Bid Visibility & Sealed until \texttt{Reveal}; \texttt{deposit} exposes only an upper bound ($\text{value} \le \text{deposit}$) & Fully transparent: \texttt{msg.value} broadcasts exact bid immediately \\
+MEV \& Sniping Resistance & \textbf{High}: Mempool sees opaque hashes; reveal order cannot alter winner (except ties) & \textbf{Low}: Vulnerable to mempool front-running and last-block sniping \\
+Transactions / Bidder & Fixed: \texttt{commitBid} + \texttt{revealBid} (+ \texttt{withdraw} if outbid or over-deposited) & Variable: $k$ ascending \texttt{bid()} calls + \texttt{withdraw()} when outbid \\
+Gas Complexity / Bidder & Constant $O(1)$ ($\approx 206{,}943$ avg gas including \texttt{withdraw}) & Linear $O(k)$ ($61{,}577k + 32{,}398$ avg gas; costlier when $k \ge 3$) \\
+Game-Theoretic Strategy & Independent valuations; first-price rule induces strategic \textit{bid shading} & Dominant strategy in private-value auctions is bidding up to true valuation \\
+Operational UX Trade-off & Must safeguard 32-byte \texttt{secret} and return during \texttt{Reveal} window & Single-transaction bidding with zero client-side state retention \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ---------------- SECTION 3 ----------------
+\section{Smart Contract Architecture and Diagrams}
+Rather than storing a mutable \texttt{Phase} enum requiring privileged \texttt{SSTORE} transactions, both contracts derive \texttt{currentPhase()} as a pure \texttt{view} function over \texttt{block.timestamp} and compact boolean flags (\texttt{ended}, \texttt{cancelled}). Running Ganache with \texttt{--miner.blockTime 2} advances \texttt{block.timestamp} organically every two seconds without centralized phase triggers.
+
+To minimize EVM storage costs, \texttt{SealedBidAuction} packs \texttt{struct Bid} into \textbf{2 storage slots} (\texttt{bytes32 commitment} in Slot $k$; \texttt{uint96 deposit} [12B, max $\approx 79.2\text{B ETH}$ via \texttt{SafeCast.toUint96}] + \texttt{bool revealed} [1B] in Slot $k+1$) and packs \texttt{address highestBidder} (20B) + \texttt{bool ended} (1B) + \texttt{bool cancelled} (1B) into a single 32-byte slot (22/32 bytes). Figures~\ref{fig:class} and~\ref{fig:fsm} illustrate the contract hierarchy and timestamp-driven state machine.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\footnotesize,
+    cls/.style={rectangle, draw=slateBorder, rounded corners=2pt, fill=white, align=left, inner sep=6pt, line width=0.7pt},
+    inh/.style={-{Triangle[open, length=6pt, width=5pt]}, line width=0.75pt},
+    imp/.style={-{Triangle[open, length=6pt, width=5pt]}, dashed, line width=0.75pt},
+    comp/.style={{Diamond[length=6pt, width=4.5pt]}-, line width=0.75pt}
+]
+    \node[cls, fill=vaultTint, draw=vaultGreen] (iauc) at (-3.6, 4.5) {
+        \textbf{$\ll$interface$\gg$ IAuction}\\[1pt]
+        \rule{4.6cm}{0.4pt}\\[1pt]
+        \texttt{+withdraw()}\\
+        \texttt{+auctionEnd()}\\
+        \texttt{+pendingReturns(address)}
+    };
+
+    \node[cls, fill=gray!8] (oz) at (4.0, 4.5) {
+        \textbf{$\ll$OpenZeppelin v5$\gg$}\\[1pt]
+        \rule{4.8cm}{0.4pt}\\[1pt]
+        \texttt{Ownable} (\texttt{onlyOwner})\\
+        \texttt{Pausable} (\texttt{whenNotPaused})\\
+        \texttt{ReentrancyGuard} (\texttt{ERC-7201})
+    };
+
+    \node[cls] (sba) at (-4.2, -0.5) {
+        \textbf{SealedBidAuction}\\[1pt]
+        \rule{6.2cm}{0.4pt}\\[1pt]
+        \texttt{+beneficiary, biddingEnd, revealEnd} \textit{(imm.)}\\
+        \texttt{+highestBidder, ended, cancelled} \textit{(Slot 2)}\\
+        \texttt{+highestBid, unrevealedDeposits}\\[1pt]
+        \rule{6.2cm}{0.3pt}\\[1pt]
+        \texttt{+commitBid(bytes32) payable}\\
+        \texttt{+revealBid(uint256, bytes32)}\\
+        \texttt{+auctionEnd() / withdraw()}\\
+        \texttt{+cancelAuction() / pause() / unpause()}
+    };
+
+    \node[cls, fill=vaultTint!60, draw=vaultGreen] (bid) at (-4.2, -4.35) {
+        \textbf{struct Bid} \textit{(2 packed storage slots)}\\[1pt]
+        \rule{6.2cm}{0.4pt}\\[1pt]
+        \texttt{Slot k:\ \ \ bytes32 commitment (32B)}\\
+        \texttt{Slot k+1: uint96 deposit (12B) + bool revealed (1B)}
+    };
+
+    \node[cls] (ea) at (4.4, -0.5) {
+        \textbf{EnglishAuction} \textit{(Baseline)}\\[1pt]
+        \rule{6.0cm}{0.4pt}\\[1pt]
+        \texttt{+beneficiary, biddingEnd, minIncrement} \textit{(imm.)}\\
+        \texttt{+highestBidder, ended, cancelled} \textit{(Slot 1)}\\
+        \texttt{+highestBid, pendingReturns}\\[1pt]
+        \rule{6.0cm}{0.3pt}\\[1pt]
+        \texttt{+bid() payable / minNextBid()}\\
+        \texttt{+auctionEnd() / withdraw()}\\
+        \texttt{+cancelAuction() [onlyOwner]}
+    };
+
+    % Clean non-crossing orthogonal UML arrows in the open corridor (y = 2.35 .. 2.85)
+    \draw[imp] ([xshift=-0.8cm]sba.north) -- ++(0, 0.55) -| ([xshift=-0.7cm]iauc.south);
+    \draw[imp] ([xshift=-1.4cm]ea.north) -- ++(0, 0.72) -| ([xshift=0.9cm]iauc.south);
+    \draw[inh] ([xshift=1.4cm]sba.north) -- ++(0, 0.92) -| ([xshift=-0.9cm]oz.south);
+    \draw[inh] ([xshift=0.4cm]ea.north) -- ++(0, 0.92) -| ([xshift=0.8cm]oz.south);
+    \draw[comp] (sba.south) -- node[right=4pt, font=\scriptsize]{\texttt{bids[address]}} (bid.north);
+\end{tikzpicture}
+}
+\caption{Smart Contract Inheritance, Interface Symmetry, and Packed Storage Architecture}
+\label{fig:class}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\footnotesize,
+    st/.style={rectangle, rounded corners=5pt, draw=vaultGreen, fill=vaultTint, minimum width=2.4cm, minimum height=0.95cm, align=center, font=\footnotesize\bfseries, line width=0.8pt},
+    stcan/.style={rectangle, rounded corners=5pt, draw=warnInk, fill=warnTint, minimum width=2.4cm, minimum height=0.95cm, align=center, font=\footnotesize\bfseries, line width=0.8pt},
+    dot/.style={circle, fill=black, inner sep=2.2pt},
+    arr/.style={-{Stealth[length=5.5pt]}, line width=0.75pt}
+]
+    \node[dot] (start) at (0, 0) {};
+    \node[st] (bid) at (2.8, 0) {Bidding\\[-1pt]{\scriptsize\normalfont(Commit)}};
+    \node[st] (rev) at (8.5, 0) {Reveal\\[-1pt]{\scriptsize\normalfont(Verify Hash)}};
+    \node[st] (end) at (14.2, 0) {Ended\\[-1pt]{\scriptsize\normalfont(Settle)}};
+    \node[stcan] (can) at (2.8, -2.2) {Cancelled\\[-1pt]{\scriptsize\normalfont(Full Refund)}};
+
+    \draw[arr] (start) -- node[above=3pt, font=\scriptsize]{Deploy} (bid);
+    \draw[arr] (bid) -- node[above=3pt, font=\scriptsize]{\texttt{t >= biddingEnd}} (rev);
+    \draw[arr] (rev) -- node[above=3pt, font=\scriptsize]{\texttt{t >= revealEnd}} (end);
+    \draw[arr] (bid) -- node[right=5pt, font=\scriptsize, align=left]{\texttt{cancelAuction()}\\{\tiny\texttt{[onlyOwner, t < biddingEnd]}}} (can);
+    \draw[arr] (end) -- node[above=3pt, font=\scriptsize, align=center]{\texttt{auctionEnd()}\\+ \texttt{withdraw()}} (18.4, 0);
+    \draw[arr] (can) -- node[above=3pt, font=\scriptsize]{\texttt{withdraw()} (100\% deposit)} (8.8, -2.2);
+\end{tikzpicture}
+}
+\caption{Timestamp-Driven Finite State Machine (FSM) of \texttt{SealedBidAuction}}
+\label{fig:fsm}
+\end{figure}
+
+% ---------------- SECTION 4 ----------------
+\section{Security Considerations}
+Both contracts enforce core solvency invariant \textbf{INV-1}:
+{\small\begin{equation}
+    \text{address(this).balance} \ge \sum_{a} \text{pendingReturns}[a] + \text{unrevealedDeposits} + \big((\text{ended} \lor \text{cancelled}) \ ? \ 0 : \text{highestBid}\big)
+\end{equation}}
+and complexity invariant \textbf{INV-7}: zero unbounded loops over bidder collections ($O(1)$ gas per transaction). Table~\ref{tab:security} details the primary threat vectors and verified contract defenses.
+
+\begin{table}[H]
+\centering
+\caption{Security Threat Matrix and Verified Mitigations (\texttt{SealedBidAuction} \& \texttt{EnglishAuction})}
+\label{tab:security}
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{2.9cm}p{4.3cm}X}
+\toprule
+Threat Vector & Attack Mechanism & Implemented Defense \& Test Evidence \\
+\midrule
+Reentrancy (\texttt{T-01}) & Malicious \texttt{receive()} re-enters \texttt{withdraw()} prior to balance reset & Pull-over-Push + strict \textbf{CEI} (\texttt{pendingReturns[sender] = 0} before \texttt{.call\{value\}}) + OpenZeppelin v5 \texttt{nonReentrant} (\texttt{TC-SB-18}, \texttt{TC-EN-03}). \\
+Push-Refund DoS (\texttt{T-04}) & Reverting \texttt{receive()} in a bidder contract halts \texttt{revealBid} or \texttt{auctionEnd} & Zero outbound ETH transfers during bidding, reveal, cancel, or settlement; \texttt{EthRejecter} fails only its own \texttt{withdraw()} (\texttt{TC-SB-18}, \texttt{TC-EN-03}). \\
+Commit-Copy \& Replay (\texttt{T-03}) & Copying another bidder's hash or replaying across deployments & Preimage binds \texttt{msg.sender} and \texttt{address(this)}; copied hashes revert with \texttt{InvalidReveal()} (\texttt{TC-SB-00c}, \texttt{TC-SB-08}). \\
+Forced ETH \& Truncation (\texttt{T-08/09}) & \texttt{selfdestruct} ETH injection or \texttt{msg.value >= 2\^{}96} downcast overflow & Internal accounting never reads \texttt{address(this).balance}; \texttt{SafeCast.toUint96} + Solidity \texttt{0.8.24} checked math block truncation/overflow. \\
+Admin Abuse \& Init (\texttt{T-10/11}) & Owner cancels post-reveal, pauses withdrawals, or sets \texttt{0x0} beneficiary & Constructors reject zero \texttt{beneficiary}/durations (\texttt{TC-SB-00d}, \texttt{TC-EN-00c}); \texttt{cancelAuction} enforces \texttt{onlyBefore(biddingEnd)}; \texttt{withdraw()} omits \texttt{whenNotPaused} (\texttt{TC-SB-17}). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ---------------- SECTION 5 ----------------
+\section{Gas Cost Measurement and Optimization Analysis}
+
+\subsection{Measured Execution Costs and English Auction Crossover}
+Gas consumption was measured via \texttt{hardhat-gas-reporter} across all 33 automated tests (\texttt{Solc 0.8.24}, \texttt{optimizer: 200 runs}, block gas limit \texttt{60,000,000}). Table~\ref{tab:gas} reports exact min/max/average figures.
+
+\begin{table}[H]
+\centering
+\caption{Measured Deployment and Function Gas Costs (\texttt{hardhat-gas-reporter})}
+\label{tab:gas}
+\footnotesize
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{lrrrrX}
+\toprule
+\textbf{Contract $\cdot$ Operation} & \textbf{Min} & \textbf{Max} & \textbf{Avg} & \textbf{Calls / Lim.} & \textbf{Primary Cost Driver} \\
+\midrule
+\texttt{SealedBidAuction} $\cdot$ \texttt{deploy} & 1,061,082 & 1,061,082 & 1,061,082 & 1.8\% lim. & \texttt{Ownable} + \texttt{Pausable} + \texttt{ReentrancyGuard} + 3 immutables \\
+\texttt{SealedBidAuction} $\cdot$ \texttt{commitBid} & 77,695 & 94,795 & 88,847 & 23 & 1st commit initializes \texttt{unrevealedDeposits} ($0 \to \text{nz}$) \\
+\texttt{SealedBidAuction} $\cdot$ \texttt{revealBid} & 60,819 & 107,447 & 82,159 & 16 & Max when displacing leader + crediting excess refund \\
+\texttt{SealedBidAuction} $\cdot$ \texttt{auctionEnd} & 49,731 & 54,921 & 52,445 & 5 & Packed \texttt{ended=true} + 4,800 clear refund on forfeitures \\
+\texttt{SealedBidAuction} $\cdot$ \texttt{withdraw} & 34,494 & 42,428 & 35,937 & 22 & 34,494 standard pull; 42,428 cancelled deposit pull \\
+\texttt{EnglishAuction} $\cdot$ \texttt{deploy} & 693,840 & 693,840 & 693,840 & 1.2\% lim. & Simpler FSM ($-34.6\%$ vs.\ \texttt{SealedBidAuction}) \\
+\texttt{EnglishAuction} $\cdot$ \texttt{bid} & 55,813 & 67,340 & 61,577 & 8 & 67,340 opening bid ($0 \to \text{nz}$); 55,813 warm overbid \\
+\texttt{EnglishAuction} $\cdot$ \texttt{auctionEnd} & 47,367 & 52,660 & 49,484 & 5 & Packed \texttt{ended=true} + beneficiary credit \\
+\texttt{EnglishAuction} $\cdot$ \texttt{withdraw} & 32,398 & 32,398 & 32,398 & 16 & Zeroes \texttt{pendingReturns} (4,800 refund) + \texttt{.call} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+In \texttt{SealedBidAuction}, a bidder's full cycle (\texttt{commitBid} + \texttt{revealBid} + \texttt{withdraw}) averages \textbf{206,943 gas} (171,006 gas if winning with exact deposit). In \texttt{EnglishAuction}, placing $k$ competitive bids plus one outbid withdrawal consumes $61{,}577k + 32{,}398$ gas (93,975 at $k=1$; 155,552 at $k=2$; \textbf{217,129 at $k=3$}). Beyond the break-even threshold \textbf{$k^* \approx 2.83$ bids/bidder}, \texttt{SealedBidAuction} achieves \textbf{lower per-bidder gas cost} than an open English auction while eliminating reverted mempool bidding races.
+
+\subsection{Empirical Gas Optimization Ablation Study}
+We benchmarked single-factor (\textit{ceteris paribus}) and cumulative ablations comparing an unoptimized baseline against production \texttt{SealedBidAuction} across four optimizations (Table~\ref{tab:ablation}):
+\begin{enumerate}
+    \item \textbf{Struct and State Variable Packing (Primary Optimization)}: Packing \texttt{uint96 deposit} (12B) + \texttt{bool revealed} (1B) into a single slot inside \texttt{struct Bid} avoids a cold $0 \to \text{non-zero}$ \texttt{SSTORE} (22,100 gas) during \texttt{revealBid} because \texttt{b.revealed = true} updates the already non-zero, warm \texttt{deposit} slot---saving \textbf{21,036 gas ($-18.01\%$ to $-19.81\%$) per \texttt{revealBid}}. Packing \texttt{highestBidder} + \texttt{ended} + \texttt{cancelled} into Slot~2 similarly saves \textbf{21,054 gas ($-28.46\%$)} in \texttt{auctionEnd()}.
+    \item \textbf{\texttt{immutable} Configuration Constants}: Storing \texttt{beneficiary}, \texttt{biddingEnd}, and \texttt{revealEnd} in runtime bytecode replaces 2,100-gas cold \texttt{SLOAD}s with 3-gas \texttt{PUSH32} ops, saving \textbf{2,103 gas} in \texttt{commitBid} and \textbf{4,200 gas} in \texttt{revealBid} and \texttt{auctionEnd}.
+    \item \textbf{Solidity Custom Errors}: Replacing 15 ASCII \texttt{require} strings with 4-byte selectors cuts deployment cost by \textbf{225,822 gas ($-17.55\%$)}.
+    \item \textbf{Storage Caching and EIP-3529 Slot Zeroing}: Caching \texttt{Bid storage b} and \texttt{uint256 dep} trims \textbf{55,293 deployment gas} and \textbf{797 gas} on outbid reveals; zeroing \texttt{unrevealedDeposits = 0} at \texttt{auctionEnd} captures a net \textbf{$-1{,}894$ gas} refund.
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\caption{Cumulative Gas Optimization Benchmark: Unoptimized Baseline vs.\ Production \texttt{SealedBidAuction}}
+\label{tab:ablation}
+\footnotesize
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{Xrrrr}
+\toprule
+\textbf{Benchmark Operation} & \textbf{Unoptimized Baseline} & \textbf{Optimized Production} & \textbf{Gas Saved} & \textbf{Reduction} \\
+\midrule
+Contract Deployment & 1,269,101 & \textbf{1,061,082} & \textbf{$-208{,}019$} & \textbf{$-16.39\%$} \\
+\texttt{commitBid} (warm bidder) & 81,834 & \textbf{77,695} & \textbf{$-4{,}139$} & \textbf{$-5.06\%$} \\
+\texttt{revealBid} (1st leader / outbid + refund) & 110,982 / 121,801 & \textbf{85,176 / 95,740} & \textbf{$-25{,}806$ / $-26{,}061$} & \textbf{$-23.25\%$ / $-21.40\%$} \\
+\texttt{auctionEnd} (with forfeiture) & 80,069 & \textbf{52,921} & \textbf{$-27{,}148$} & \textbf{$-33.91\%$} \\
+\texttt{withdraw} (\texttt{Cancelled} phase) & 59,952 & \textbf{42,428} & \textbf{$-17{,}524$} & \textbf{$-29.23\%$} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ---------------- SECTION 6 ----------------
+\section{Automated Testing, Web3 DApp, and Conclusion}
+\begin{itemize}
+    \item \textbf{Automated Verification (100\% Coverage)}: Our Hardhat/Mocha/Chai test suite runs \textbf{33 passing tests} (23 for \texttt{SealedBidAuction}, 10 for \texttt{EnglishAuction}), achieving \textbf{100\% Statement, Branch, Function, and Line coverage} (\texttt{solidity-coverage}). Over 20 revert paths validate phase guards (\texttt{TooEarly}, \texttt{TooLate}), tampered or copied commitments (\texttt{InvalidReveal}, \texttt{InsufficientDeposit}), access control (\texttt{OwnableUnauthorizedAccount}, \texttt{EnforcedPause}), and malicious mocks (\texttt{ReentrancyAttacker}, \texttt{EthRejecter}).
+    \item \textbf{Production EIP-1193 MetaMask DApp (\texttt{EN | VI})}: Built with zero-build HTML5/CSS3/ES Modules and \texttt{ethers.js v6}, the frontend connects via MetaMask (EIP-1193 + EIP-6963) to Ganache (\texttt{chainId = 1337}), exposes live tabs for both \texttt{SealedBidAuction} and \texttt{EnglishAuction}, pre-validates transactions against Ganache for localized custom-error decoding, persists secrets with \texttt{.json} export/import, prevents XSS via \texttt{.textContent}, and provides an instantaneous \textbf{English / Vietnamese (\texttt{EN | VI})} language switcher.
+    \item \textbf{Conclusion}: Combining domain-separated \texttt{keccak256} commitments, over-collateralized deposit masking, timestamp-derived FSM transitions, Pull-Payment isolation, and tight EVM slot packing delivers a secure, front-running-resistant auction protocol that outperforms open English auctions in both bid confidentiality and competitive gas efficiency ($k \ge 3$).
+\end{itemize}
+
+\end{document}
