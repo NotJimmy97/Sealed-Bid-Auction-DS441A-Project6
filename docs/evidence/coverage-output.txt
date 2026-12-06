@@ -29,46 +29,52 @@ Network Info
 
   EnglishAuction
     Deployment
-      ✔ TC-EN-00: khởi tạo owner, beneficiary, biddingEnd, minIncrement
-    Bidding
-      ✔ TC-EN-01: happy path A bid -> B outbid -> auctionEnd -> A withdraw, beneficiary withdraw (41ms)
-      ✔ TC-EN-02: bid < highestBid + minIncrement revert BidTooLow
-      ✔ TC-EN-03: người bị vượt giá rút lại tiền qua withdraw (pull-payment)
-      ✔ TC-EN-04: bid sau biddingEnd revert TooLate
-      ✔ TC-EN-05: auctionEnd lần 2 revert AuctionAlreadyEnded
+      ✔ TC-EN-00: initializes owner, beneficiary, biddingEnd, minIncrement, and Bidding phase (124ms)
+      ✔ TC-EN-00b: transitions currentPhase from Bidding -> Ended over time and after auctionEnd
+      ✔ TC-EN-00c: reverts constructor on zero beneficiary, zero duration, or zero minIncrement (67ms)
+    Bidding & settlement
+      ✔ TC-EN-01: happy path Alice bids -> Bob outbids -> auctionEnd -> Alice and beneficiary withdraw (134ms)
+      ✔ TC-EN-02: reverts bid below highestBid + minIncrement with BidTooLow (48ms)
+      ✔ TC-EN-03: enforces pull-payment withdrawal and blocks ETH-rejecting or reentrant contracts (198ms)
+      ✔ TC-EN-04: enforces phase deadlines (TooEarly for auctionEnd, TooLate for bid and cancelAuction) (40ms)
+      ✔ TC-EN-05: finalizes zero-bid auction cleanly and reverts second auctionEnd with AuctionAlreadyEnded
+    Admin cancellation
+      ✔ TC-EN-06: reverts non-owner cancelAuction and cancels cleanly when no bids exist
+      ✔ TC-EN-07: cancelAuction refunds active highest bidder via pendingReturns and blocks bid/cancel/auctionEnd (65ms)
 
   SealedBidAuction
     Deployment
-      ✔ TC-SB-00: khởi tạo owner, beneficiary, deadline và pha Bidding
-      ✔ TC-SB-00b: currentPhase chuyển Bidding -> Reveal -> Ended theo thời gian
-      ✔ TC-SB-00c: helper makeCommitment trả về bytes32 khác 0 và phụ thuộc bidder
+      ✔ TC-SB-00: initializes owner, beneficiary, deadlines, and Bidding phase (48ms)
+      ✔ TC-SB-00b: transitions currentPhase from Bidding -> Reveal -> Ended over time
+      ✔ TC-SB-00c: makeCommitment returns a non-zero bytes32 hash bound to bidder and contract
+      ✔ TC-SB-00d: reverts constructor on zero beneficiary or zero phase durations (44ms)
     Happy path
-      ✔ TC-SB-01: commit 3 bid -> reveal -> auctionEnd -> đúng winner -> losers & beneficiary withdraw (72ms)
+      ✔ TC-SB-01: commits 3 bids -> reveals -> ends auction -> settles winner, refunds, and beneficiary (162ms)
     Phase guards (AC-QA-02)
-      ✔ TC-SB-02: commitBid sau biddingEnd revert TooLate
-      ✔ TC-SB-03: revealBid trước biddingEnd revert TooEarly
-      ✔ TC-SB-04: auctionEnd trước revealEnd revert TooEarly
-      ✔ TC-SB-05: revealBid sau revealEnd revert TooLate
+      ✔ TC-SB-02: reverts commitBid and cancelAuction with TooLate after biddingEnd
+      ✔ TC-SB-03: reverts revealBid with TooEarly before biddingEnd
+      ✔ TC-SB-04: reverts auctionEnd with TooEarly before revealEnd
+      ✔ TC-SB-05: reverts revealBid with TooLate at or after revealEnd
     Fraudulent reveal (AC-QA-03)
-      ✔ TC-SB-06: reveal sai secret revert InvalidReveal
-      ✔ TC-SB-07: reveal sai value revert InvalidReveal
-      ✔ TC-SB-08: sao chép commitment của người khác -> reveal revert InvalidReveal
-      ✔ TC-SB-09: deposit < value revert InsufficientDeposit
+      ✔ TC-SB-06: reverts revealBid with InvalidReveal when secret does not match
+      ✔ TC-SB-07: reverts revealBid with InvalidReveal when bid value does not match
+      ✔ TC-SB-08: reverts copied commitment from another bidder with InvalidReveal
+      ✔ TC-SB-09: reverts revealBid with InsufficientDeposit when deposit < value
     Access control & withdrawal (AC-QA-04)
-      ✔ TC-SB-10: withdraw khi số dư 0 revert NothingToWithdraw
-      ✔ TC-SB-11: non-owner gọi pause/cancelAuction revert OwnableUnauthorizedAccount
-      ✔ TC-SB-12: commit lần 2 revert AlreadyCommitted
-      ✔ TC-SB-13: reveal lần 2 revert AlreadyRevealed
-      ✔ TC-SB-14: auctionEnd lần 2 revert AuctionAlreadyEnded
+      ✔ TC-SB-10: reverts withdraw with NothingToWithdraw when balance is zero
+      ✔ TC-SB-11: reverts non-owner calls to pause, unpause, and cancelAuction with OwnableUnauthorizedAccount
+      ✔ TC-SB-12: rejects zero commitment, zero deposit, and duplicate commitBid (AlreadyCommitted) (41ms)
+      ✔ TC-SB-13: rejects reveal without commitment (NoCommitment) and duplicate reveal (AlreadyRevealed) (45ms)
+      ✔ TC-SB-14: finalizes zero-bid auction cleanly and reverts second auctionEnd with AuctionAlreadyEnded
     Edge cases
-      ✔ TC-SB-15: cọc chưa reveal bị tịch thu cho beneficiary khi auctionEnd
-      ✔ TC-SB-16: cancelAuction -> bidder rút lại toàn bộ cọc
-      ✔ TC-SB-17: paused chặn commitBid (EnforcedPause) nhưng withdraw vẫn chạy
-      ✔ TC-SB-18: hợp đồng tấn công reentrancy không rút được 2 lần (53ms)
-      ✔ TC-SB-19: bid bằng nhau -> người reveal trước giữ highestBid
+      ✔ TC-SB-15: forfeits unrevealed deposits to beneficiary upon auctionEnd (48ms)
+      ✔ TC-SB-16: cancelAuction allows committed bidders to withdraw full deposits and blocks lifecycle actions (77ms)
+      ✔ TC-SB-17: pause blocks commitBid and revealBid (EnforcedPause) while keeping withdraw open (75ms)
+      ✔ TC-SB-18: blocks reentrancy attack on withdraw and preserves balance accounting invariant (119ms)
+      ✔ TC-SB-19: breaks equal-bid ties in favor of the earlier revealer (FCFS) (66ms)
 
 
-  28 passing (511ms)
+  33 passing (2s)
 
 -----------------------|----------|----------|----------|----------|----------------|
 File                   |  % Stmts | % Branch |  % Funcs |  % Lines |Uncovered Lines |

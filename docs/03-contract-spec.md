@@ -1,163 +1,138 @@
-# 03 · Đặc tả hợp đồng (Contract Specification)
+# 03 · Smart Contract Specification
 
-Nguồn sự thật cho [SealedBidAuction.sol](../contracts/SealedBidAuction.sol) và [EnglishAuction.sol](../contracts/EnglishAuction.sol). Mọi thay đổi chữ ký hàm/error/event phải cập nhật đồng thời: file này, contract, `test/helpers/commit.js`, `frontend/src/app.js`.
+Canonical technical specification for [`contracts/interfaces/IAuction.sol`](../contracts/interfaces/IAuction.sol), [`contracts/SealedBidAuction.sol`](../contracts/SealedBidAuction.sol), and [`contracts/EnglishAuction.sol`](../contracts/EnglishAuction.sol).
 
-**Toolchain**: Solidity `0.8.24` (optimizer 200 runs, EVM `paris`), OpenZeppelin `5.x` (`Ownable`, `Pausable`, `ReentrancyGuard`).
+**Toolchain**: Solidity `0.8.24` (`optimizer: enabled, runs: 200`, EVM target `paris`), OpenZeppelin Contracts `5.0.2`.
 
 ---
 
-## 1. SealedBidAuction
+## 1. Shared Interface — `IAuction`
+
+```solidity
+interface IAuction {
+    event HighestBidIncreased(address indexed bidder, uint256 amount);
+    event AuctionEnded(address winner, uint256 amount);
+    event Withdrawal(address indexed account, uint256 amount);
+    event AuctionCancelled();
+
+    function withdraw() external;
+    function auctionEnd() external;
+    function pendingReturns(address account) external view returns (uint256);
+}
+```
+
+---
+
+## 2. `SealedBidAuction`
 
 `contract SealedBidAuction is IAuction, Ownable, Pausable, ReentrancyGuard`
 
-### 1.1 Constructor
+### 2.1 Constructor & Validation
 
 ```solidity
 constructor(uint256 biddingDuration, uint256 revealDuration, address payable beneficiary_)
 ```
 
-| Gán | Giá trị |
-|---|---|
-| `owner` | `msg.sender` (Auctioneer) |
-| `beneficiary` (immutable) | `beneficiary_` |
-| `biddingEnd` (immutable) | `block.timestamp + biddingDuration` |
-| `revealEnd` (immutable) | `biddingEnd + revealDuration` |
+- Reverts with `InvalidBeneficiary()` if `beneficiary_ == address(0)` (prevents burning settlement proceeds into an unspendable zero address).
+- Reverts with `InvalidDuration()` if `biddingDuration == 0 || revealDuration == 0`.
+- Initializes `owner = msg.sender`, `beneficiary = beneficiary_` (`immutable`), `biddingEnd = block.timestamp + biddingDuration` (`immutable`), and `revealEnd = biddingEnd + revealDuration` (`immutable`).
 
-### 1.2 Storage layout
+### 2.2 EVM Storage Layout
 
-| Slot | Biến | Kiểu | Ghi chú |
-|---|---|---|---|
-| 0 | `_owner` + `_paused` | `address` + `bool` | Kế thừa OZ, đóng gói chung |
-| 1 | `bids` | `mapping(address => Bid)` | Mỗi `Bid` = **2 slot** |
-| 2 | `highestBidder` + `ended` + `cancelled` | `address` + `bool` + `bool` | 22/32 byte, đóng gói |
-| 3 | `highestBid` | `uint256` | |
-| 4 | `unrevealedDeposits` | `uint256` | |
-| 5 | `pendingReturns` | `mapping(address => uint256)` | |
-| — | `beneficiary`, `biddingEnd`, `revealEnd` | immutable | Nằm trong bytecode, không tốn SLOAD |
-| ERC-7201 | `ReentrancyGuard` status | `uint256` | OZ 5.x dùng namespaced slot |
+| Slot | Variables | Types & Sizes | Packing & Gas Notes |
+| :--- | :--- | :--- | :--- |
+| `0` | `_owner` + `_paused` | `address` (20B) + `bool` (1B) | Inherited from OpenZeppelin `Ownable` + `Pausable` (`21 / 32` bytes) |
+| `1` | `bids` | `mapping(address => Bid)` | Each `Bid` entry occupies **2 slots** instead of 3 |
+| `2` | `highestBidder` + `ended` + `cancelled` | `address` (20B) + `bool` (1B) + `bool` (1B) | Tightly packed into a single slot (`22 / 32` bytes) |
+| `3` | `highestBid` | `uint256` (32B) | Highest valid revealed bid in wei |
+| `4` | `unrevealedDeposits` | `uint256` (32B) | Aggregate wei locked in unrevealed commitments (zeroed on `auctionEnd`) |
+| `5` | `pendingReturns` | `mapping(address => uint256)` | Pull-payment ledger for refunds and beneficiary proceeds |
+| Bytecode | `beneficiary`, `biddingEnd`, `revealEnd` | `immutable` constants | Inlined into runtime bytecode (`PUSH32`, `3` gas vs `2,100` cold `SLOAD`) |
+| ERC-7201 | `_status` (`ReentrancyGuard`) | `uint256` | OpenZeppelin v5 namespaced storage slot |
 
 ```solidity
 struct Bid {
-    bytes32 commitment; // slot k
-    uint96  deposit;    // slot k+1 (12 B)
-    bool    revealed;   // slot k+1 (1 B)
+    bytes32 commitment; // Slot k   (32 bytes)
+    uint96  deposit;    // Slot k+1 (12 bytes — max ~79.2B ETH, exceeds total ETH supply)
+    bool    revealed;   // Slot k+1 ( 1 byte  — shares warm slot with deposit)
 }
 ```
 
-Kiểm tra layout thực tế: thêm `outputSelection: { "*": { "*": ["storageLayout"] } }` vào `hardhat.config.js` rồi đọc `artifacts/build-info/*.json`.
-
-### 1.3 Pha
+### 2.3 Phase Derivation (`currentPhase()`)
 
 ```solidity
 enum Phase { Bidding, Reveal, Ended, Cancelled }
-function currentPhase() public view returns (Phase);
 ```
 
-| Điều kiện (theo thứ tự ưu tiên) | Phase |
-|---|---|
-| `cancelled` | Cancelled |
-| `ended \|\| block.timestamp >= revealEnd` | Ended |
-| `block.timestamp >= biddingEnd` | Reveal |
-| còn lại | Bidding |
+| Priority Condition | Returned `Phase` |
+| :--- | :--- |
+| `cancelled == true` | `Phase.Cancelled (3)` |
+| `ended == true \|\| block.timestamp >= revealEnd` | `Phase.Ended (2)` |
+| `block.timestamp >= biddingEnd` | `Phase.Reveal (1)` |
+| Otherwise (`block.timestamp < biddingEnd`) | `Phase.Bidding (0)` |
 
-### 1.4 Modifiers
+### 2.4 Modifiers
 
-| Modifier | Điều kiện revert |
-|---|---|
-| `onlyBefore(d)` | `block.timestamp >= d` → `TooLate(d)` |
-| `onlyAfter(d)` | `block.timestamp < d` → `TooEarly(d)` |
-| `notCancelled` | `cancelled` → `AuctionCancelledError()` |
-| `whenNotPaused` (OZ) | `paused()` → `EnforcedPause()` |
-| `onlyOwner` (OZ) | `msg.sender != owner` → `OwnableUnauthorizedAccount(msg.sender)` |
-| `nonReentrant` (OZ) | tái nhập → `ReentrancyGuardReentrantCall()` |
+| Modifier | Revert Condition & Error |
+| :--- | :--- |
+| `onlyBefore(deadline)` | `block.timestamp >= deadline` → `TooLate(deadline)` |
+| `onlyAfter(deadline)` | `block.timestamp < deadline` → `TooEarly(deadline)` |
+| `notCancelled` | `cancelled == true` → `AuctionCancelledError()` |
+| `whenNotPaused` (OZ) | `paused() == true` → `EnforcedPause()` |
+| `onlyOwner` (OZ) | `msg.sender != owner()` → `OwnableUnauthorizedAccount(msg.sender)` |
+| `nonReentrant` (OZ) | Nested reentrant call → `ReentrancyGuardReentrantCall()` |
 
-### 1.5 Hàm
+### 2.5 External & Public Functions
 
-| Hàm | Guard | Thứ tự xử lý (CEI) | Event | Error |
-|---|---|---|---|---|
-| `commitBid(bytes32 commitment) payable` | `whenNotPaused notCancelled onlyBefore(biddingEnd)` | **C**: commitment≠0, value≠0, chưa commit, `SafeCast.toUint96(msg.value)` → **E**: lưu `Bid`, `unrevealedDeposits += msg.value` | `BidCommitted(bidder, commitment, deposit)` | `ZeroCommitment`, `ZeroDeposit`, `AlreadyCommitted`, `TooLate`, `SafeCastOverflowedUintDowncast` |
-| `revealBid(uint256 value, bytes32 secret)` | `whenNotPaused notCancelled onlyAfter(biddingEnd) onlyBefore(revealEnd)` | **C**: có commit, chưa reveal, hash khớp, `deposit ≥ value` → **E**: `revealed=true`, `unrevealedDeposits -= deposit`; nếu `value > highestBid`: hoàn `highestBid` cũ cho `highestBidder` cũ qua `pendingReturns`, cập nhật highest, `pendingReturns[sender] += deposit - value`; ngược lại `pendingReturns[sender] += deposit` | `BidRevealed(bidder, value, isHighest)`; `HighestBidIncreased(bidder, value)` nếu cao nhất | `TooEarly`, `TooLate`, `NoCommitment`, `AlreadyRevealed`, `InvalidReveal`, `InsufficientDeposit(deposit, value)` |
-| `auctionEnd()` | `onlyAfter(revealEnd) notCancelled` | **C**: `!ended` → **E**: `ended=true`, `pendingReturns[beneficiary] += highestBid + unrevealedDeposits`, `unrevealedDeposits=0` | `AuctionEnded(winner, amount)` | `TooEarly`, `AuctionAlreadyEnded`, `AuctionCancelledError` |
-| `withdraw()` | `nonReentrant` (**không** `whenNotPaused`) | **C**: `amount = pendingReturns[sender]` (+ deposit chưa reveal nếu `cancelled`), `amount>0` → **E**: zero số dư/đánh dấu bid → **I**: `call{value: amount}("")` | `Withdrawal(account, amount)` | `NothingToWithdraw`, `TransferFailed` |
-| `cancelAuction()` | `onlyOwner notCancelled onlyBefore(biddingEnd)` | `cancelled = true` | `AuctionCancelled()` | `OwnableUnauthorizedAccount`, `AuctionCancelledError`, `TooLate` |
-| `pause()` / `unpause()` | `onlyOwner` | OZ `_pause/_unpause` | `Paused/Unpaused(account)` | `OwnableUnauthorizedAccount`, `EnforcedPause`, `ExpectedPause` |
-| `currentPhase()` view | — | §1.3 | — | — |
+| Function | Guards | CEI Execution Logic | Emitted Events | Possible Custom Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `commitBid(bytes32 commitment) payable` | `whenNotPaused`, `notCancelled`, `onlyBefore(biddingEnd)` | **Checks**: `commitment != 0`, `msg.value > 0`, `bids[sender].commitment == 0`, `SafeCast.toUint96(msg.value)` → **Effects**: writes `bids[sender]`, `unrevealedDeposits += msg.value` | `BidCommitted(bidder, commitment, deposit)` | `EnforcedPause`, `AuctionCancelledError`, `TooLate`, `ZeroCommitment`, `ZeroDeposit`, `AlreadyCommitted`, `SafeCastOverflowedUintDowncast` |
+| `revealBid(uint256 value, bytes32 secret)` | `whenNotPaused`, `notCancelled`, `onlyAfter(biddingEnd)`, `onlyBefore(revealEnd)` | **Checks**: `commitment != 0`, `!revealed`, `keccak256(abi.encodePacked(value, secret, msg.sender, address(this))) == commitment`, `dep >= value` → **Effects**: `b.revealed = true`, `unrevealedDeposits -= dep`; if `value > highestBid`, credits previous `highestBidder`, updates `highestBid`/`highestBidder`, credits `dep - value` to `pendingReturns[sender]`; else credits full `dep` to `pendingReturns[sender]` | `BidRevealed(bidder, value, isHighest)` (+ `HighestBidIncreased` if `isHighest`) | `EnforcedPause`, `AuctionCancelledError`, `TooEarly`, `TooLate`, `NoCommitment`, `AlreadyRevealed`, `InvalidReveal`, `InsufficientDeposit(deposit, value)` |
+| `auctionEnd()` | `onlyAfter(revealEnd)`, `notCancelled` | **Checks**: `!ended` → **Effects**: `ended = true`, `payout = highestBid + unrevealedDeposits`, `unrevealedDeposits = 0`, credits `pendingReturns[beneficiary] += payout` | `AuctionEnded(highestBidder, highestBid)` | `TooEarly`, `AuctionCancelledError`, `AuctionAlreadyEnded` |
+| `withdraw()` | `nonReentrant` *(no `whenNotPaused`)* | **Checks/Effects**: reads `amount = pendingReturns[sender]`; if `cancelled` and unrevealed deposit exists, adds `dep`, decrements `unrevealedDeposits`, zeroes `b.deposit = 0`, marks `b.revealed = true`; reverts if `amount == 0`; zeroes `pendingReturns[sender] = 0` → **Interactions**: `payable(msg.sender).call{value: amount}("")` | `Withdrawal(account, amount)` | `ReentrancyGuardReentrantCall`, `NothingToWithdraw`, `TransferFailed` |
+| `cancelAuction()` | `onlyOwner`, `notCancelled`, `onlyBefore(biddingEnd)` | Sets `cancelled = true` | `AuctionCancelled()` | `OwnableUnauthorizedAccount`, `AuctionCancelledError`, `TooLate` |
+| `pause()` / `unpause()` | `onlyOwner` | Toggles OpenZeppelin emergency pause flag | `Paused(account)` / `Unpaused(account)` | `OwnableUnauthorizedAccount`, `EnforcedPause`, `ExpectedPause` |
 
-Getter tự sinh: `bids(address)`, `highestBidder()`, `highestBid()`, `unrevealedDeposits()`, `ended()`, `cancelled()`, `pendingReturns(address)`, `beneficiary()`, `biddingEnd()`, `revealEnd()`, `owner()`, `paused()`.
+### 2.6 Formal Contract Invariants (`INV-1..7`)
 
-### 1.6 Commitment
+Let $P = \sum_a \text{pendingReturns}[a]$, $U = \text{unrevealedDeposits}$, and $H = \text{highestBid}$.
 
-```solidity
-keccak256(abi.encodePacked(value, secret, msg.sender, address(this)))
-```
-```js
-ethers.solidityPackedKeccak256(["uint256","bytes32","address","address"], [value, secret, bidder, auction])
-```
-
-### 1.7 Events & Errors
-
-```solidity
-event BidCommitted(address indexed bidder, bytes32 commitment, uint256 deposit);
-event BidRevealed(address indexed bidder, uint256 value, bool isHighest);
-event HighestBidIncreased(address indexed bidder, uint256 amount); // IAuction
-event AuctionEnded(address winner, uint256 amount);                // IAuction
-event Withdrawal(address indexed account, uint256 amount);         // IAuction
-event AuctionCancelled();
-
-error TooEarly(uint256 deadline);
-error TooLate(uint256 deadline);
-error ZeroCommitment();
-error ZeroDeposit();
-error AlreadyCommitted();
-error NoCommitment();
-error AlreadyRevealed();
-error InvalidReveal();
-error InsufficientDeposit(uint256 deposit, uint256 value);
-error AuctionAlreadyEnded();
-error AuctionCancelledError();
-error NothingToWithdraw();
-error TransferFailed();
-```
-
-### 1.8 Bất biến (invariants)
-
-Ký hiệu `P = Σ pendingReturns`, `U = unrevealedDeposits`, `H = highestBid` (chỉ tính khi `!ended`).
-
-| ID | Bất biến |
-|---|---|
-| INV-1 | `address(this).balance ≥ P + U + (ended ? 0 : H)` (≥ vì ETH có thể bị ép vào qua `selfdestruct`) |
-| INV-2 | `U == Σ bids[a].deposit` với mọi `a` có `!bids[a].revealed` |
-| INV-3 | `highestBidder == address(0) ⇔ H == 0` |
-| INV-4 | `H ≤ bids[highestBidder].deposit` |
-| INV-5 | `ended` chỉ chuyển `false → true` đúng 1 lần; `cancelled` và `ended` không đồng thời `true` |
-| INV-6 | Mỗi địa chỉ commit ≤ 1 lần, reveal ≤ 1 lần |
-| INV-7 | Không hàm nào duyệt vòng lặp theo số bidder (O(1) gas / lời gọi) |
+| ID | Formal Invariant Statement |
+| :--- | :--- |
+| **INV-1 (Solvency)** | $\text{address(this).balance} \ge P + U + (\text{ended} \lor \text{cancelled} ?\ 0 : H)$ *(strict equality absent forced `selfdestruct`/coinbase ETH)* |
+| **INV-2 (Deposit Accounting)** | $U = \sum_{a:\ \neg\text{bids}[a].\text{revealed}} \text{bids}[a].\text{deposit}$ prior to `auctionEnd()` |
+| **INV-3 (Leader Consistency)** | $\text{highestBidder} = \text{address}(0) \iff H = 0$ |
+| **INV-4 (Collateral Sufficiency)** | Whenever $H > 0$, $H \le \text{bids}[\text{highestBidder}].\text{deposit}$ |
+| **INV-5 (Terminal Exclusivity)** | `ended` transitions `false → true` at most once; `!(ended && cancelled)` always holds |
+| **INV-6 (Single Envelope)** | Every address executes `commitBid` at most once and `revealBid` at most once |
+| **INV-7 ($O(1)$ Bounded Gas)** | Zero storage arrays or loops over bidders exist in any function; every call executes in $O(1)$ gas |
 
 ---
 
-## 2. EnglishAuction
+## 3. `EnglishAuction` (Baseline Comparison)
 
 `contract EnglishAuction is IAuction, Ownable, ReentrancyGuard`
+
+### 3.1 Constructor & Storage Layout
 
 ```solidity
 constructor(uint256 biddingDuration, uint256 minIncrement_, address payable beneficiary_)
 ```
+- Validates `beneficiary_ != address(0)` (`InvalidBeneficiary()`), `biddingDuration > 0` (`InvalidDuration()`), and `minIncrement_ > 0` (`InvalidMinIncrement()`).
+- **Storage Slots**:
+  - Slot `0`: `_owner` (`address`, `Ownable`).
+  - Slot `1`: `highestBidder` (`20B`) + `ended` (`1B`) + `cancelled` (`1B`) — **packed into 1 slot (`22 / 32` bytes)**.
+  - Slot `2`: `highestBid` (`uint256`).
+  - Slot `3`: `pendingReturns` (`mapping(address => uint256)`).
+  - Bytecode (`immutable`): `beneficiary`, `biddingEnd`, `minIncrement`.
 
-| Slot | Biến |
-|---|---|
-| 0 | `_owner` |
-| 1 | `highestBidder` + `ended` |
-| 2 | `highestBid` |
-| 3 | `pendingReturns` |
-| immutable | `beneficiary`, `biddingEnd`, `minIncrement` |
+### 3.2 External & Public Functions
 
-| Hàm | Guard | Logic | Event | Error |
-|---|---|---|---|---|
-| `bid() payable` | `onlyBefore(biddingEnd)` | `required = minNextBid()`; `msg.value ≥ required`; hoàn `highestBid` cũ vào `pendingReturns[highestBidder cũ]`; cập nhật highest | `HighestBidIncreased` | `TooLate`, `BidTooLow(required)` |
-| `minNextBid()` view | — | `highestBid == 0 ? 1 : highestBid + minIncrement` | — | — |
-| `withdraw()` | `nonReentrant` | Pull-payment như §1.5 | `Withdrawal` | `NothingToWithdraw`, `TransferFailed` |
-| `auctionEnd()` | `onlyAfter(biddingEnd)` | `ended=true`; `pendingReturns[beneficiary] += highestBid` | `AuctionEnded` | `TooEarly`, `AuctionAlreadyEnded` |
-
-Errors: `TooEarly`, `TooLate`, `BidTooLow(uint256 required)`, `AuctionAlreadyEnded`, `NothingToWithdraw`, `TransferFailed`.
-
-Bất biến: `address(this).balance ≥ Σ pendingReturns + (ended ? 0 : highestBid)`.
+| Function | Guards | Execution Logic | Emitted Events | Custom Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `currentPhase() view` | — | `cancelled -> Cancelled (2)`; `ended \|\| t >= biddingEnd -> Ended (1)`; else `Bidding (0)` | — | — |
+| `minNextBid() view` | — | Returns `1` wei when `highestBid == 0`, else `highestBid + minIncrement` | — | — |
+| `bid() payable` | `notCancelled`, `onlyBefore(biddingEnd)` | Requires `msg.value >= minNextBid()`; credits `pendingReturns[prevBidder] += prevBid`; sets `highestBidder = msg.sender`, `highestBid = msg.value` | `HighestBidIncreased(bidder, value)` | `AuctionCancelledError`, `TooLate`, `BidTooLow(required)` |
+| `cancelAuction()` | `onlyOwner`, `notCancelled`, `onlyBefore(biddingEnd)` | Sets `cancelled = true`; if `highestBidder != address(0)`, moves `highestBid` to `pendingReturns[highestBidder]` and zeroes leader state | `AuctionCancelled()` | `OwnableUnauthorizedAccount`, `AuctionCancelledError`, `TooLate` |
+| `auctionEnd()` | `onlyAfter(biddingEnd)`, `notCancelled` | Requires `!ended`; sets `ended = true`; credits `pendingReturns[beneficiary] += highestBid` | `AuctionEnded(highestBidder, highestBid)` | `TooEarly`, `AuctionCancelledError`, `AuctionAlreadyEnded` |
+| `withdraw()` | `nonReentrant` | Zeros `pendingReturns[msg.sender]` and transfers ETH via `.call{value: amount}("")` | `Withdrawal(account, amount)` | `ReentrancyGuardReentrantCall`, `NothingToWithdraw`, `TransferFailed` |

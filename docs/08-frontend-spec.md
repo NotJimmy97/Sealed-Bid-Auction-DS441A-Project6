@@ -1,65 +1,56 @@
-# 08 · Đặc tả Giao diện DApp (Frontend Specification)
+# 08 · Web3 Frontend Specification
 
-Đặc tả kỹ thuật cho ứng dụng web trong thư mục [`frontend/`](../frontend/index.html) đáp ứng 6 tính năng bắt buộc (`AC-FE-01..06`) cùng bộ công cụ chuyển đổi vai trò (Multi-Role Switcher) và điều khiển thời gian phục vụ kiểm thử E2E / trình diễn trực tiếp.
-
----
-
-## 1. Ngăn xếp, Kiến trúc Kết nối Kép (Dual-Mode) & Thiết kế Thị giác
-
-- **Công nghệ**: HTML5 + CSS3 + JavaScript ES Modules thuần (Zero-build, chạy trực tiếp qua `http-server`).
-- **Thư viện Web3**: `ethers` v6 (`6.13.4`) nạp qua CDN ESM (`https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.min.js`).
-- **Kết nối Kép (Dual-Mode Connection)**:
-  1. **Chế độ Ví trình duyệt (MetaMask)**: Nếu có `window.ethereum` và người dùng chưa ép chế độ RPC cục bộ, DApp kết nối qua `ethers.BrowserProvider(window.ethereum)`, kiểm tra và tự động chuyển sang mạng **Ganache Local (`chainId = 1337` / `0x539`)** bằng `wallet_switchEthereumChain` / `wallet_addEthereumChain`.
-  2. **Chế độ Local RPC & Bộ chuyển vai trò (`#role-selector`)**: Nếu trình duyệt không có extension MetaMask (như trình duyệt kiểm thử tự động Playwright) hoặc khi người dùng chọn một vai trò trong `<select id="role-selector">`, DApp tự động kết nối tới `http://127.0.0.1:8545` qua `ethers.JsonRpcProvider` (`cacheTimeout: -1`) và lấy `provider.getSigner(roleIndex)` tương ứng với 4 tài khoản chuẩn trên nút Ganache/Hardhat:
-     - `Role 0`: Owner / Beneficiary (Auctioneer)
-     - `Role 1`: Bidder A (Standard)
-     - `Role 2`: Bidder B (Standard)
-     - `Role 3`: Bidder C / Guest (Restricted)
-- **Hệ chữ & Thẩm mỹ (Editorial Vault & Ledger)**:
-  - Tiêu đề hiển thị: `Fraunces` (serif biên tập tạo điểm nhấn thị giác).
-  - Nội dung tiếng Việt & điều khiển: `Plus Jakarta Sans` (`input, select { font-size: 16px; }` chống tự động phóng to trên thiết bị di động).
-  - Địa chỉ, mã băm `bytes32`, số liệu ETH và đồng hồ đếm ngược: `JetBrains Mono` (`font-variant-numeric: tabular-nums`).
-  - Đảm bảo không tràn ngang (`scrollWidth <= innerWidth`) và không chồng lấp phần tử (`overlap === 0`) trên cả 3 kích thước khung nhìn `375px`, `768px`, `1440px`.
-- **Cầu nối Artifact**: Script [`scripts/deploy.js`](../scripts/deploy.js) tự động xuất địa chỉ hợp đồng và ABI vào `frontend/src/contracts.json` mỗi khi deploy.
+Technical specification for the production Web3 DApp in [`frontend/`](../frontend/index.html), implementing all required user workflows (`AC-FE-01..06`), side-by-side protocol comparison (`SealedBidAuction` vs. `EnglishAuction`), and instantaneous bilingual localization (`EN | VI`).
 
 ---
 
-## 2. Ánh xạ 6 Tính năng Bắt buộc & Công cụ Quản trị sang DOM Elements
+## 1. Technology Stack & Provider Architecture
 
-| Mã AC / Nhóm | Tính năng yêu cầu | DOM Element IDs (`frontend/index.html`) | Hàm xử lý (`frontend/src/app.js`) |
-|---|---|---|---|
-| **AC-FE-01** | Kết nối ví (MetaMask / Local RPC), chuyển vai trò, hiển thị mạng & địa chỉ | `#btn-connect`, `#role-selector`, `#role-badge`, `#wallet-address`, `#network-status`, `#contract-address` | `connect()`, `ensureGanache()`, listener `change` / `accountsChanged` / `chainChanged` |
-| **AC-FE-02** | Hiển thị pha hiện tại, đếm ngược thời gian & thông tin trạng thái phiên | `#phase-label`, `#countdown`, `#highest-bid`, `#highest-bidder`, `#unrevealed-deposits`, `#my-bid-status` | `refresh()`, `tick()` (đọc `block.timestamp` mỗi giây) |
-| **AC-FE-03** | Sinh `secret` 32 byte, băm `commitment` ngoài chuỗi, gửi `commitBid` kèm ETH đặt cọc | `#commit-value`, `#commit-deposit`, `#commit-secret`, `#btn-generate-secret`, `#commit-hash`, `#btn-commit`, `#btn-download-secret` | `computeCommitment()`, `saveSecret()`, `state.auction.commitBid(hash, { value: deposit })` |
-| **AC-FE-04** | Khôi phục `(value, secret)` đã lưu và gửi giao dịch `revealBid` | `#reveal-value`, `#reveal-secret`, `#btn-load-secret`, `#btn-reveal` | `loadSecret()`, `state.auction.revealBid(value, secret)` |
-| **AC-FE-05** | Hiển thị số dư chờ hoàn (`pendingReturns`), rút tiền và kết thúc phiên | `#pending-returns`, `#btn-withdraw`, `#btn-auction-end` | `state.auction.withdraw()`, `state.auction.auctionEnd()` |
-| **AC-FE-06** | Bảng nhật ký sự kiện thời gian thực kết hợp truy vấn lịch sử | `#event-log`, `#toast` | `syncEvents()` (`queryFilter`), `subscribeEvents()` (`contract.on`), `logEvent()` |
-| **Admin / Demo** | Quản trị khẩn cấp (`onlyOwner`) & Tua thời gian nút Local RPC (`evm_increaseTime`) | `#btn-pause`, `#btn-unpause`, `#btn-cancel`, `#btn-advance-reveal`, `#btn-advance-end` | `state.auction.pause()`, `unpause()`, `cancelAuction()`, `advancePhase()` |
+- **Core Stack**: Zero-build semantic HTML5, CSS3 custom properties, and native JavaScript ES Modules (`type="module"`), served via `http-server` (`npm run frontend`).
+- **Web3 SDK**: `ethers` v6 (`6.13.4`) imported via ESM CDN (`https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.min.js`).
+- **Authentic EIP-1193 Wallet Architecture**:
+  1. **Authenticated Signing (`window.ethereum` / MetaMask)**: Every state-mutating transaction (`commitBid`, `revealBid`, `bid`, `withdraw`, `auctionEnd`, `pause`, `unpause`, `cancelAuction`) is signed strictly through `ethers.BrowserProvider(window.ethereum)`. On connection, `ensureGanacheNetwork()` checks `eth_chainId` and automatically invokes `wallet_switchEthereumChain` / `wallet_addEthereumChain` for **Ganache Local (`0x539` / `1337`, `http://127.0.0.1:8545`)**.
+  2. **Silent Read-Only Public Dashboard**: Prior to MetaMask connection (or when viewing from a browser without an unlocked wallet), `probeLocalGanacheRpc()` connects a read-only `ethers.JsonRpcProvider("http://127.0.0.1:8545")` so live phase state, block-clock countdowns, highest bids, contract addresses, and historical/live on-chain events display immediately without prompting intrusive popups.
+  3. **Reactive Account & Chain Synchronization**: Subscribes to `window.ethereum.on("accountsChanged")` and `window.ethereum.on("chainChanged")`, smoothly re-evaluating wallet balances, on-chain role badges (`Owner · Auctioneer`, `Beneficiary`, `Bidder`), personal commitment records, saved browser secrets, `pendingReturns`, and `onlyOwner` governance button permissions without reloading the page.
+- **Visual Design System (Editorial Vault & Ledger)**:
+  - Warm monochrome parchment surfaces (`#f5f2eb`, `#fffdf9`) paired with forest-ink accents (`#2f5e41`) and crisp `1px` borders (`#dfd9cd`).
+  - Typography: `Fraunces` display headings, `Plus Jakarta Sans` UI copy (`16px` form inputs preventing mobile viewport auto-zoom), and `JetBrains Mono` (`tabular-nums`) for hashes, addresses, ETH amounts, and countdown timers.
+  - Responsive layout verified across `375px`, `768px`, and `1440px` viewports (`scrollWidth <= innerWidth`, zero element overlap).
 
 ---
 
-## 3. Công thức Băm Ngoài chuỗi & Lưu trữ Secret An toàn
+## 2. Feature-to-DOM Traceability Matrix
 
-Frontend sử dụng chính xác cùng công thức băm với Smart Contract và bộ test (`test/helpers/commit.js`):
+| Requirement | Capability | Key DOM Element IDs (`frontend/index.html`) | Handler Logic (`frontend/src/app.js`) |
+| :--- | :--- | :--- | :--- |
+| **AC-FE-01** | MetaMask EIP-1193 connection, Ganache network enforcement, role & balance display | `#btn-connect`, `#btn-switch-network`, `#network-status`, `#role-badge`, `#wallet-address`, `#wallet-balance`, `#connection-banner` | `connectMetaMask()`, `ensureGanacheNetwork()`, `syncWalletAndProviders()`, `renderWalletBar()` |
+| **AC-FE-02** | Protocol tabs, 3-step lifecycle stepper, live countdown & status metrics | `#tab-sealed`, `#tab-english`, `#sealed-stepper`, `#phase-label`, `#countdown`, `#highest-bid`, `#highest-bidder`, `#unrevealed-deposits`, `#my-bid-status` | `switchTab()`, `refreshAll()`, `renderSealedView()`, `renderEnglishView()`, `renderClockDisplays()` |
+| **AC-FE-03** | CSPRNG 32-byte secret generator, live off-chain commitment hash, `commitBid`, `.json` export | `#commit-value`, `#commit-deposit`, `#commit-secret`, `#btn-generate-secret`, `#commit-hash`, `#btn-commit`, `#btn-download-secret` | `computeCommitment()`, `saveSecretRecord()`, `contract.commitBid(hash, { value: deposit })` |
+| **AC-FE-04** | Reveal submission with one-click saved secret auto-fill & `.json` backup import | `#reveal-value`, `#reveal-secret`, `#saved-secret-hint`, `#btn-load-secret`, `#btn-import-secret`, `#import-secret-file`, `#btn-reveal` | `loadSecretRecord()`, JSON file reader, `contract.revealBid(valueWei, secret)` |
+| **AC-FE-05** | Pull-payment `pendingReturns`, `withdraw()`, `auctionEnd()`, and `onlyOwner` governance | `#pending-returns`, `#btn-withdraw`, `#btn-auction-end`, `#governance-section`, `#btn-pause`, `#btn-unpause`, `#btn-cancel` | `contract.withdraw()`, `contract.auctionEnd()`, `pause()`, `unpause()`, `cancelAuction()` |
+| **Comparison** | Interactive Open English Auction baseline (`bid`, `minNextBid` helper, `withdraw`, `auctionEnd`, `cancelAuction`) | `#english-bid-amount`, `#btn-english-min-fill`, `#btn-english-bid`, `#english-pending-returns`, `#btn-english-withdraw`, `#btn-english-end`, `#btn-english-cancel` | `renderEnglishView()`, `contract.bid({ value })`, `withdraw()`, `auctionEnd()`, `cancelAuction()` |
+| **AC-FE-06 & i18n** | Deduplicated real-time on-chain event ledger + **`EN | VI` language switcher** (default `EN`) | `#btn-lang-en`, `#btn-lang-vi`, `#event-log`, `#event-count`, `#toast` | `setLanguage()`, `syncPastEventsForContract()`, `refreshAll()`, `renderEventLog()` |
+
+---
+
+## 3. Off-Chain Commitment Formula & Secret Persistence
+
+The client computes commitments using the exact packed preimage verified by `SealedBidAuction.revealBid`:
 
 ```javascript
 const hash = ethers.solidityPackedKeccak256(
   ["uint256", "bytes32", "address", "address"],
-  [valueWei, secretBytes32, state.account, state.meta.address]
+  [valueWei, secretBytes32, state.account, sealedAuctionAddress]
 );
 ```
 
-- **Quy tắc chống mất cọc**: Ngay **trước** khi gọi `state.auction.commitBid(...)`, ứng dụng tự động lưu `{ value, secret, commitment, auction }` vào `localStorage` theo khóa riêng của từng hợp đồng và từng ví:
-  ```
-  sba:<contract_address>:<wallet_address>
-  ```
-- Người dùng có thể bấm `#btn-download-secret` để tải file JSON backup và bấm `#btn-load-secret` ở pha Reveal để tự động điền lại.
+- **Pre-Broadcast Backup Guarantee**: Immediately *before* invoking `contract.commitBid(...)`, `saveSecretRecord()` persists `{ version, value, deposit, secret, commitment, auction, account, savedAt }` into `localStorage` under the deterministic key `sba:<auction_address>:<wallet_address>`.
+- **Portable JSON Export & Restore**: Users can export the backup as `sealed-bid-secret-<addr>.json` (`#btn-download-secret`) and import it on any browser (`#btn-import-secret`) during the Reveal phase.
 
 ---
 
-## 4. Giải mã Custom Error, Đồng bộ Sự kiện & Xử lý Trạng thái Biên
+## 4. Bilingual Engine (`EN | VI`), Custom Error Decoding & XSS Safety
 
-- **Giải mã lỗi Solidity 0.8.24 & OpenZeppelin 5.x**: Hàm `decodeError(err)` trích xuất revert data 4-byte và dùng `state.auction.interface.parseError(data)` để dịch thành tên lỗi tường minh (`OwnableUnauthorizedAccount(...)`, `NothingToWithdraw()`, `InvalidReveal()`, `TooEarly(...)`, `InsufficientDeposit(...)`, `EnforcedPause()`) hiển thị trực tiếp lên `#toast`.
-- **Đồng bộ sự kiện kép (Past Query + Live Listener)**: Hàm `syncEvents()` dùng `queryFilter` cho cả 6 sự kiện (`BidCommitted`, `BidRevealed`, `HighestBidIncreased`, `AuctionEnded`, `Withdrawal`, `AuctionCancelled`) kết hợp `Set` khử trùng lặp theo `transactionHash:logIndex`, đảm bảo `#event-log` cập nhật tức thì ngay sau mỗi giao dịch trên cả MetaMask lẫn `JsonRpcProvider`.
-- **Chống XSS trên Event Log**: `logEvent()` gán dữ liệu sự kiện qua `.textContent` (không nối chuỗi `innerHTML`).
-- **Kiểm tra hợp đồng sống**: Khi kết nối, `app.js` gọi `provider.getCode(address)` — nếu trả về `"0x"` (do Ganache vừa khởi động lại), UI báo rõ cần chạy lại `npm run deploy:ganache`.
+- **Zero-Reload Localization (`frontend/src/i18n.js`)**: Defaults to `"en"` and stores preference in `localStorage["sba:lang"]`. Toggling `EN` or `VI` updates `<html lang>`, `document.title`, all `data-i18n*` attributes, cached contract state views, and re-formats every stored event record in `state.events` in `0 ms`.
+- **ABI Custom Error Decoding**: `decodeError(err)` extracts 4-byte custom error revert data across MetaMask/Ethers nested error payloads and parses all Solidity `0.8.24` and OpenZeppelin `5.x` errors (`InvalidReveal`, `TooEarly`, `TooLate`, `InsufficientDeposit`, `BidTooLow`, `NothingToWithdraw`, `OwnableUnauthorizedAccount`, `EnforcedPause`, etc.) into human-readable English and Vietnamese explanations.
+- **Strict DOM XSS Prevention**: Every dynamic address, hash, event parameter, and error string is injected strictly via `.textContent` and `document.createElement` (`renderEventLog()` never concatenates untrusted strings into `innerHTML`).

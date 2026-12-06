@@ -1,118 +1,126 @@
 # Project 6: Sealed-Bid Auction (Team 21)
 
-Hệ thống đấu giá kín phi tập trung theo cơ chế **Commit-Reveal (`SealedBidAuction`)** kèm phiên bản đối chuẩn **Đấu giá mở kiểu Anh (`EnglishAuction`)**, triển khai trên Solidity `0.8.24`, Hardhat, ethers.js v6 và mạng cục bộ Ganache.
+Decentralized **Commit-Reveal Sealed-Bid Auction (`SealedBidAuction`)** with an **Open English Auction (`EnglishAuction`)** baseline comparison, built with Solidity `0.8.24`, OpenZeppelin Contracts `5.x`, Hardhat, `ethers.js v6`, MetaMask (EIP-1193), and Ganache.
+
+- **Course Project**: Project 6 — Sealed-Bid Auction
+- **Team 21**:
+  - **Nguyễn Nhật Tú** — Student ID: `29211438698`
+  - **Phạm Minh Toàn** — Student ID: `29211460545`
 
 ---
 
-## 1. Kiến trúc & Tính năng Cốt lõi
+## 1. Core Architecture & Highlights
 
-- **Commit-Reveal chống Front-running & Replay**:
+- **Anti-Front-Running & Anti-Replay Commit-Reveal Scheme**:
   $$\text{commitment} = \text{keccak256}(\text{abi.encodePacked}(\text{uint256 value}, \text{bytes32 secret}, \text{address bidder}, \text{address auction}))$$
-  Ràng buộc `bidder` (`msg.sender`) và địa chỉ hợp đồng vào hash để chặn tấn công sao chép cam kết (commit-copy); cho phép đặt cọc `deposit >= value` để ẩn cận trên của giá đấu thầu.
-- **Máy trạng thái hữu hạn (FSM)**: Chuyển pha tự động theo `block.timestamp` (`Bidding → Reveal → Ended` hoặc `Cancelled`).
-- **Hoàn tiền an toàn (Pull-over-Push)**: Mọi khoản hoàn cọc, phần cọc dư và doanh thu của `beneficiary` được rút qua `withdraw()` tuân thủ mẫu CEI + `ReentrancyGuard`.
-- **Tối ưu hóa Gas**: Đóng gói `struct Bid` từ 3 xuống 2 storage slots (`bytes32 commitment` + `uint96 deposit` + `bool revealed`), dùng biến `immutable`, Custom Errors và Storage Caching — giúp giảm **13.77%** chi phí deploy và **20.08%** chi phí gas toàn chu kỳ.
-- **Chất lượng Kiểm thử**: **28/28 test cases passing (`100% coverage`** trên cả Statements, Branches, Functions và Lines cho cả 2 hợp đồng).
+  Binding `msg.sender` (`bidder`) and `address(this)` (`auction`) into the preimage blocks mempool commit-copying and cross-contract replay attacks. Bidders submit `deposit >= value` during the `Bidding` phase to conceal true valuations behind an upper bound.
+- **Timestamp-Derived Finite State Machine (FSM)**: Deterministic phase transitions (`Bidding → Reveal → Ended` or `Cancelled`) derived directly from `block.timestamp` and boolean settlement flags without owner-triggered transition transactions.
+- **Pull-over-Push Settlement (`withdraw()`)**: Outbid refunds, excess deposit refunds (`deposit - value`), cancelled deposits, and `beneficiary` proceeds are isolated in `pendingReturns` and withdrawn via Checks-Effects-Interactions (CEI) + `ReentrancyGuard`, preventing Denial-of-Service (DoS) and reentrancy exploits.
+- **EVM Gas Optimizations**: 2-slot `struct Bid` packing (`bytes32 commitment` + `uint96 deposit` + `bool revealed`), 1-slot state packing (`highestBidder` + `ended` + `cancelled`), `immutable` configuration constants, Solidity Custom Errors, and storage caching + EIP-3529 zeroing refunds — reducing deployment cost by **16.39%** (`-208,019` gas) and per-call runtime costs by **21.40%–33.91%** on `revealBid` and `auctionEnd`.
+- **100% Verified Smart Contracts**: **33/33 automated tests passing** (`23` Sealed-Bid + `10` English Auction) with **100% coverage** across Statements, Branches, Functions, and Lines.
+- **Authentic EIP-1193 MetaMask Web3 DApp (`EN | VI`)**: Zero-build HTML5/CSS3/ES Modules interface supporting both `SealedBidAuction` and `EnglishAuction`, read-only public state inspection prior to wallet connection, automatic secret backup/import, and instantaneous **English / Vietnamese (`EN | VI`)** language switching (defaulting to English).
 
 ---
 
-## 2. Cấu trúc Thư mục Dự án
+## 2. Repository Structure
 
 ```text
 Sealed-Bid Auction/
 ├── contracts/
-│   ├── interfaces/IAuction.sol      # Interface & sự kiện dùng chung
-│   ├── mocks/AuctionTestMocks.sol   # Hợp đồng giả lập tấn công Reentrancy & DoS phục vụ test
-│   ├── SealedBidAuction.sol         # Hợp đồng đấu giá kín Commit-Reveal
-│   └── EnglishAuction.sol           # Hợp đồng đấu giá mở kiểu Anh (baseline)
+│   ├── interfaces/IAuction.sol      # Shared pull-payment interface & lifecycle events
+│   ├── mocks/AuctionTestMocks.sol   # Malicious ReentrancyAttacker & EthRejecter test harnesses
+│   ├── SealedBidAuction.sol         # Two-phase Commit-Reveal sealed-bid auction contract
+│   └── EnglishAuction.sol           # Open ascending-bid English auction baseline contract
 ├── test/
-│   ├── helpers/commit.js            # Hàm tạo commitment & secret dùng chung
-│   ├── SealedBidAuction.test.js     # Unit & integration tests cho Sealed-Bid (22 tests: TC-SB-00..19)
-│   └── EnglishAuction.test.js       # Unit & integration tests cho English Auction (6 tests: TC-EN-00..05)
+│   ├── helpers/commit.js            # Shared commitment hash & CSPRNG secret helpers
+│   ├── SealedBidAuction.test.js     # 23 unit, failure/revert & adversarial security tests
+│   └── EnglishAuction.test.js       # 10 unit, deadline, pull-refund & cancellation tests
 ├── scripts/
-│   ├── deploy.js                    # Deploy cả 2 hợp đồng & xuất frontend/src/contracts.json
-│   └── demo-scenario.js             # Kịch bản demo tự động trên CLI (Auctioneer + Bidders A/B/C)
+│   └── deploy.js                    # Deploys both contracts to Ganache & writes frontend/src/contracts.json
 ├── frontend/
-│   ├── index.html                   # Giao diện DApp (HTML/JS thuần + ethers v6 ESM)
-│   ├── src/app.js                   # Kết nối Dual-Mode (MetaMask / Local RPC), băm off-chain, giải mã lỗi
-│   ├── src/styles.css               # Thiết kế giao diện Editorial Vault responsive
-│   └── README.md                    # Hướng dẫn riêng cho Frontend
+│   ├── index.html                   # Dual-tab Web3 DApp (Sealed-Bid & Open English Auction)
+│   ├── src/app.js                   # EIP-1193 MetaMask integration, off-chain hashing, event sync
+│   ├── src/i18n.js                  # Complete EN / VI bilingual dictionary & error decoders
+│   ├── src/styles.css               # Responsive Editorial Vault & Ledger design system
+│   └── README.md                    # Frontend-specific architecture & operational notes
 ├── docs/
-│   ├── 01-requirements.md           # Mục tiêu & Tiêu chí nghiệm thu (AC-SC, AC-QA, AC-GAS, AC-FE, AC-DEL)
-│   ├── 02-architecture.md           # Kiến trúc Commit-Reveal, FSM, Pull-Payment, so sánh & ADR
-│   ├── 03-contract-spec.md          # Đặc tả chi tiết storage layout, hàm, modifier, event, bất biến
-│   ├── 04-diagrams.md               # Sơ đồ Mermaid v11 (Class, FSM State, Sequence, Flowchart)
-│   ├── 05-security.md               # Phân tích bảo mật (Threat Matrix T-01..T-10 & STRIDE)
-│   ├── 06-gas-optimization.md       # Phương pháp đo & giải trình 4 kỹ thuật tối ưu hóa Gas
-│   ├── 07-test-plan.md              # Kế hoạch & Ma trận kiểm thử tự động (28 test cases)
-│   ├── 08-frontend-spec.md          # Đặc tả kỹ thuật 6 tính năng DApp Frontend
-│   ├── 09-demo-script.md            # Kịch bản Live Demo 10 phút trên Ganache
-│   ├── evidence/                    # Nhật ký bằng chứng kiểm thử, gas, coverage & demo CLI (AC-DEL-02)
-│   │   ├── test-output.txt          # Kết quả chạy npx hardhat test (28 passing)
-│   │   ├── gas-report.txt           # Bảng đo gas chi tiết từ hardhat-gas-reporter
-│   │   ├── coverage-output.txt      # Báo cáo solidity-coverage (100% Stmts/Branch/Funcs/Lines)
-│   │   └── demo-output.txt          # Nhật ký chạy kịch bản end-to-end scripts/demo-scenario.js
+│   ├── 01-requirements.md           # Requirements breakdown & traceability matrix (AC-*)
+│   ├── 02-architecture.md           # Commit-Reveal design, FSM, English comparison & ADRs
+│   ├── 03-contract-spec.md          # Storage layout, function specs, errors & formal invariants
+│   ├── 04-diagrams.md               # Mermaid v11 Class, State Machine, Sequence & Flowcharts
+│   ├── 05-security.md               # Threat matrix (T-01..T-10), STRIDE & security checklist
+│   ├── 06-gas-optimization.md       # Empirical gas report, break-even model & 4 optimizations
+│   ├── 07-test-plan.md              # 33-test automated verification matrix
+│   ├── 08-frontend-spec.md          # EIP-1193 MetaMask DApp & bilingual UI specification
+│   ├── 09-demo-script.md            # 10-minute live presentation guide on Ganache
+│   ├── evidence/                    # Verified test, gas & coverage execution logs
+│   │   ├── test-output.txt          # Mocha test run output (33 passing)
+│   │   ├── gas-report.txt           # hardhat-gas-reporter empirical table
+│   │   └── coverage-output.txt      # solidity-coverage report (100% Stmts/Branch/Funcs/Lines)
 │   └── report/
-│       ├── report-outline.md        # Đề cương kiểm tra hoàn tất Báo cáo kỹ thuật
-│       └── technical-report.md      # Báo cáo kỹ thuật hoàn chỉnh 4–6 trang (AC-DEL-03)
-├── .env.example                     # Mẫu cấu hình biến môi trường
-├── hardhat.config.js                # Cấu hình Solidity 0.8.24, mạng Ganache (1337) & Gas Reporter
-└── package.json                     # Scripts & dependencies
+│       ├── report-outline.md        # 4–6 page report structure & verification checklist
+│       └── technical-report.md      # Consolidated 4–6 page academic technical report
+├── .env.example                     # Environment variable template
+├── hardhat.config.js                # Solidity 0.8.24, Ganache (1337) & Gas Reporter config
+└── package.json                     # NPM scripts & dependencies
 ```
 
 ---
 
-## 3. Hướng dẫn Cài đặt & Vận hành Từng bước
+## 3. Setup & Execution Guide
 
-### Bước 1: Yêu cầu môi trường & Cài đặt thư viện
-- Node.js `>= 18.x`, npm `>= 9.x`, trình duyệt có cài tiện ích **MetaMask** (hoặc dùng chế độ Local RPC Role Switcher tích hợp sẵn).
+### Step 1: Prerequisites & Installation
+- **Node.js** `>= 18.x`, **npm** `>= 9.x`, and a browser with the **MetaMask** extension installed.
 ```bash
 npm install
 cp .env.example .env
 ```
 
-### Bước 2: Biên dịch, Kiểm thử Tự động & Chạy Demo CLI
+### Step 2: Compile, Run Automated Tests, Gas Report & Coverage
 ```bash
-npm run compile          # Biên dịch hợp đồng Solidity 0.8.24
-npm test                 # Chạy 28 kịch bản kiểm thử Mocha/Chai (28 passing)
-npm run gas              # Chạy kiểm thử kèm báo cáo chi phí Gas (hardhat-gas-reporter)
-npm run coverage         # Đo độ bao phủ mã nguồn (100% coverage)
-npm run demo             # Chạy kịch bản mô phỏng 4 vai tự động trên CLI
+npm run compile          # Compile Solidity 0.8.24 smart contracts
+npm test                 # Run all 33 automated Mocha/Chai tests
+npm run gas              # Run test suite with hardhat-gas-reporter metrics
+npm run coverage         # Verify 100% statement/branch/function/line coverage
 ```
 
-### Bước 3: Khởi chạy mạng cục bộ Ganache & Deploy hợp đồng
-Mở **Terminal 1** để chạy Ganache cố định (`chainId = 1337`, 6 tài khoản):
+### Step 3: Start Local Ganache Blockchain & Deploy Contracts
+Open **Terminal 1** to launch a deterministic Ganache node (`chainId = 1337`, 6 accounts funded with 1,000 ETH each, mining a block every 2 seconds so `block.timestamp` progresses continuously):
 ```bash
 npm run node
 ```
-Mở **Terminal 2** để deploy cả 2 hợp đồng lên Ganache và tự động sinh `frontend/src/contracts.json`:
+
+Open **Terminal 2** to deploy `SealedBidAuction` and `EnglishAuction` to Ganache and automatically generate `frontend/src/contracts.json`:
 ```bash
 npm run deploy:ganache
+# Optional custom phase durations (in seconds) for a 10-minute live presentation:
+BIDDING_DURATION=120 REVEAL_DURATION=120 npm run deploy:ganache
 ```
 
-### Bước 4: Khởi chạy DApp Frontend & Kết nối MetaMask / Local RPC
+### Step 4: Launch Web3 Frontend & Connect MetaMask
+Open **Terminal 3** to serve the DApp at `http://127.0.0.1:5173`:
 ```bash
 npm run frontend
 ```
-1. Mở trình duyệt tại `http://localhost:5173`.
-2. Bấm **Kết nối MetaMask** — ứng dụng sẽ tự động thêm/chuyển sang mạng **Ganache Local (`http://127.0.0.1:8545`, Chain ID `1337`)**, hoặc chọn trực tiếp vai trò trong thanh **Vai trò Demo (`#role-selector`)** để ký giao dịch qua Local RPC.
-3. Thực hiện kịch bản đấu giá 4 vai theo hướng dẫn chi tiết tại [`docs/09-demo-script.md`](docs/09-demo-script.md).
+1. Import 3–4 Ganache private keys printed in **Terminal 1** into MetaMask (Account #0 = Auctioneer/Owner/Beneficiary; Accounts #1–#3 = Bidders).
+2. Open `http://127.0.0.1:5173` in your browser and click **Connect MetaMask**. The DApp will automatically add/switch MetaMask to **Ganache Local (`http://127.0.0.1:8545`, Chain ID `1337`)**.
+3. Use the **`EN | VI`** toggle in the top header to switch languages at any time (defaults to `EN`).
 
 ---
 
-## 4. Danh mục Tài liệu Kỹ thuật, Báo cáo & Bằng chứng (`docs/`)
+## 4. Technical Documentation Index (`docs/`)
 
-| Tài liệu | Nội dung chính |
-|---|---|
-| **[`docs/report/technical-report.md`](docs/report/technical-report.md)** | **Báo cáo kỹ thuật hoàn chỉnh 4–6 trang (`AC-DEL-03`) hợp nhất toàn bộ 6 phần** |
-| [`docs/report/report-outline.md`](docs/report/report-outline.md) | Đề cương cấu trúc và danh mục kiểm tra hoàn tất báo cáo (`[x]`) |
-| [`docs/01-requirements.md`](docs/01-requirements.md) | Phân rã yêu cầu và mã hóa tiêu chí nghiệm thu (`AC-*`) |
-| [`docs/02-architecture.md`](docs/02-architecture.md) | Kiến trúc hệ thống, lý thuyết trò chơi, bảng so sánh với English Auction & ADR |
-| [`docs/03-contract-spec.md`](docs/03-contract-spec.md) | Đặc tả chi tiết từng storage slot, chữ ký hàm, custom errors và 7 bất biến (`INV-1..7`) |
-| [`docs/04-diagrams.md`](docs/04-diagrams.md) | Bộ sơ đồ Class, State Machine, Sequence và Flowchart (Mermaid v11) |
-| [`docs/05-security.md`](docs/05-security.md) | Phân tích 10 mối đe dọa bảo mật (`T-01..T-10`) và checklist nghiệm thu |
-| [`docs/06-gas-optimization.md`](docs/06-gas-optimization.md) | Số liệu đo kiểm Gas thực nghiệm và giải trình 4 kỹ thuật tối ưu hóa |
-| [`docs/07-test-plan.md`](docs/07-test-plan.md) | Ma trận 28 ca kiểm thử (`TC-SB-*`, `TC-EN-*`) ánh xạ tới từng `AC-*` |
-| [`docs/08-frontend-spec.md`](docs/08-frontend-spec.md) | Đặc tả 6 tính năng UI, kiến trúc Dual-Mode, lưu secret an toàn và giải mã custom error |
-| [`docs/09-demo-script.md`](docs/09-demo-script.md) | Kịch bản trình diễn trực tiếp 10 phút phân vai trên Ganache (`AC-DEL-04`) |
-| [`docs/evidence/`](docs/evidence/) | Bộ bằng chứng kiểm thử (`test-output.txt`, `gas-report.txt`, `coverage-output.txt`, `demo-output.txt` — `AC-DEL-02`) |
+| Document | Summary |
+| :--- | :--- |
+| **[`docs/report/technical-report.md`](docs/report/technical-report.md)** | **Consolidated 4–6 page Technical Report covering Design, Diagrams, Security, Gas Analysis & Testing** |
+| [`docs/report/report-outline.md`](docs/report/report-outline.md) | Page-budget allocation and deliverable verification checklist |
+| [`docs/01-requirements.md`](docs/01-requirements.md) | Functional & non-functional requirements and acceptance criteria (`AC-*`) |
+| [`docs/02-architecture.md`](docs/02-architecture.md) | System architecture, Commit-Reveal mechanics, English Auction comparison & ADRs |
+| [`docs/03-contract-spec.md`](docs/03-contract-spec.md) | Storage slot layout, function signatures, custom errors & 7 formal invariants (`INV-1..7`) |
+| [`docs/04-diagrams.md`](docs/04-diagrams.md) | Mermaid v11 Class, State Machine, Sequence, and Control-Flow diagrams |
+| [`docs/05-security.md`](docs/05-security.md) | Threat modeling (`T-01..T-10`), STRIDE breakdown & security checklist |
+| [`docs/06-gas-optimization.md`](docs/06-gas-optimization.md) | Empirical gas tables, break-even formula & 4 `ceteris paribus` optimization benchmarks |
+| [`docs/07-test-plan.md`](docs/07-test-plan.md) | Traceability matrix for all 33 automated test cases (`TC-SB-*`, `TC-EN-*`) |
+| [`docs/08-frontend-spec.md`](docs/08-frontend-spec.md) | EIP-1193 MetaMask DApp specification, dual tabs, secret storage & bilingual i18n |
+| [`docs/09-demo-script.md`](docs/09-demo-script.md) | Step-by-step 10-minute live presentation guide on Ganache + MetaMask |
+| [`docs/evidence/`](docs/evidence/) | Verified outputs: [`test-output.txt`](docs/evidence/test-output.txt), [`gas-report.txt`](docs/evidence/gas-report.txt), [`coverage-output.txt`](docs/evidence/coverage-output.txt) |

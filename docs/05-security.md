@@ -1,43 +1,44 @@
-# 05 · Phân tích Bảo mật & Mô hình Đe dọa (Security Considerations)
+# 05 · Security Considerations & Threat Model
 
-Phân tích bảo mật cho `SealedBidAuction` và `EnglishAuction` theo khung STRIDE và các lỗ hổng đặc thù của EVM/Solidity `0.8.24`.
-
----
-
-## 1. Bảng Mô hình Đe dọa & Biện pháp Giảm thiểu (Threat Matrix)
-
-| # | Mối đe dọa (Threat) | Kịch bản tấn công | Tác động | Cơ chế phòng vệ trong Contract | Rủi ro còn lại (Residual Risk) |
-|---|---|---|---|---|---|
-| **T-01** | **Reentrancy** (Tái nhập khi rút tiền) | Contract độc hại đóng vai bidder, gọi `withdraw()` và trong `receive()` gọi ngược lại `withdraw()` trước khi số dư bị trừ. | Rút cạn toàn bộ ETH của hợp đồng. | 1. Mẫu **Pull-over-Push**: tách riêng `withdraw()`.<br>2. **CEI (Checks-Effects-Interactions)**: gán `pendingReturns[msg.sender] = 0` trước khi `.call{value}()`.<br>3. Modifier `nonReentrant` (OpenZeppelin v5 ERC-7201). | **0** (được kiểm chứng bằng hợp đồng tấn công ở `TC-SB-18`). |
-| **T-02** | **Front-running / MEV** (Chặn đầu giao dịch) | Trong EnglishAuction, bot đọc mempool thấy bid của Alice và chèn tx với gas price cao hơn. | Alice thua ở block cuối hoặc phải trả giá đắt hơn. | Trong `SealedBidAuction`, `commitBid` chỉ gửi hash `bytes32` và `deposit`. Bot không biết `value` thật. Ở pha Reveal, giá đã khóa nên thứ tự reveal không làm thay đổi người thắng (trừ trường hợp bằng giá). | `msg.value` (deposit) hiển thị công khai tiết lộ **cận trên** của bid. Giảm thiểu bằng cách đặt `deposit > value`. |
-| **T-03** | **Commit Copy / Replay Attack** | Kẻ tấn công copy nguyên `commitment` của Alice ở pha Bidding; đợi Alice reveal `(value, secret)` rồi gửi cùng cặp đó để đặt giá trùng. | Thao túng kết quả hoặc ăn theo thông tin định giá của Alice. | Công thức hash bắt buộc bind `msg.sender` và `address(this)`:<br>`keccak256(abi.encodePacked(value, secret, msg.sender, address(this)))`. | **0** (`TC-SB-08` chứng minh kẻ sao chép bị revert `InvalidReveal`). |
-| **T-04** | **DoS qua vòng lặp hoặc Push Refund** | 1. Duyệt mảng `bidders[]` để hoàn tiền gây vượt Block Gas Limit.<br>2. Bidder là contract luôn `revert` trong `receive()`, làm kẹt hàm `revealBid` hoặc `auctionEnd`. | Đóng băng vĩnh viễn phiên đấu giá. | **Không dùng mảng/vòng lặp** (độ phức tạp $O(1)$ mọi hàm). Toàn bộ khoản hoàn trả được cộng vào `pendingReturns` để người dùng tự kéo về (`withdraw()`). | **0** (INV-7 trong `03-contract-spec.md`). |
-| **T-05** | **Griefing qua Non-Reveal** (Đặt cọc ảo không mở) | Kẻ tấn công commit nhiều bid với giá cao nhưng cố tình không reveal để hù dọa đối thủ hoặc tạo "quyền chọn miễn phí". | Làm lệch tâm lý đấu giá, hủy hoại tính công bằng. | Biến `unrevealedDeposits` theo dõi tổng cọc chưa mở; khi `auctionEnd()`, toàn bộ khoản này **bị tịch thu (forfeited)** chuyển cho `beneficiary`. | Người dùng thật quên `secret` cũng bị mất cọc — giảm thiểu ở tầng UI bằng lưu tự động `localStorage` + tải file backup JSON. |
-| **T-06** | **Thao túng `block.timestamp`** | Validator/Miner dịch chuyển `block.timestamp` trong biên độ ~15 giây để ép mở/đóng pha có lợi. | Gian lận ở sát ranh giới `biddingEnd` hoặc `revealEnd`. | Thời lượng mỗi pha (`biddingDuration`, `revealDuration`) trong thực tế đặt từ vài phút đến hàng giờ (>> 15s). | Không nên đặt duration < 60 giây trên mạng thực. |
-| **T-07** | **Brute-force Hash Commitment** | Kẻ tấn công vét cạn `value` (vì mệnh giá ETH thường chẵn) nếu `secret` ngắn hoặc dễ đoán. | Lộ giá bid ngay trong pha Bidding. | Bắt buộc `secret` là `bytes32` sinh từ CSPRNG (`ethers.randomBytes(32)` — 256-bit entropy). | Nếu người dùng tự nhập secret yếu trên UI, entropy giảm; UI mặc định dùng nút sinh ngẫu nhiên 32 byte. |
-| **T-08** | **Tràn số & Ép kiểu `uint96`** | Gửi `msg.value >= 2^96` làm tràn kiểu `uint96 deposit` khi đóng gói struct. | Ghi nhận thiếu tiền cọc, sai lệch kế toán. | Solidity `0.8.24` tự động kiểm tra tràn số học; ép kiểu `deposit` dùng `SafeCast.toUint96(msg.value)` ($2^{96}\text{ wei} \approx 79.2\text{ tỷ ETH}$, vượt tổng cung ETH). | **0**. |
-| **T-09** | **Forced Ether (`selfdestruct` / coinbase)** | Kẻ tấn công ép gửi ETH vào contract mà không qua `commitBid()` nhằm phá vỡ điều kiện `address(this).balance == ...`. | Hỏng logic nếu contract dùng `address(this).balance` để tính toán. | Kế toán nội bộ tách biệt hoàn toàn qua `highestBid`, `unrevealedDeposits`, `pendingReturns`. Không bao giờ dùng `address(this).balance` trong biểu thức logic. | **0** (bất biến INV-1 dùng dấu $\ge$). |
-| **T-10** | **Lạm quyền Quản trị (Admin Abuse)** | Owner hủy đấu giá sau khi đã thấy giá ở pha Reveal, hoặc `pause()` để khóa tiền người dùng. | Mất tính phi tập trung, giam tiền bidder. | 1. `cancelAuction()` chỉ gọi được khi `block.timestamp < biddingEnd` (`onlyBefore(biddingEnd)`).<br>2. `withdraw()` **không** gắn `whenNotPaused` — luôn rút được tiền kể cả khi contract đang pause. | Owner vẫn có thể pause trong pha Reveal để chặn reveal; trên thực tế nên giao `owner` cho Multisig/Timelock. |
+Adversarial security analysis for `SealedBidAuction` and `EnglishAuction` targeting EVM-specific attack surfaces and the **STRIDE** threat modeling framework on Solidity `0.8.24`.
 
 ---
 
-## 2. Tóm tắt theo Khung STRIDE
+## 1. Threat Matrix & On-Chain Mitigations
 
-- **Spoofing (Giả mạo)**: Chặn bằng chữ ký ECDSA của EVM (`msg.sender`) và ràng buộc `msg.sender` vào trong preimage của `commitment`.
-- **Tampering (Sửa đổi dữ liệu)**: Cấu hình phiên (`beneficiary`, `biddingEnd`, `revealEnd`, `minIncrement`) dùng từ khóa `immutable` (ghi thẳng vào bytecode khi deploy, không thể sửa đổi).
-- **Repudiation (Chối bỏ hành động)**: Mọi giao dịch thay đổi trạng thái đều phát sự kiện (`BidCommitted`, `BidRevealed`, `HighestBidIncreased`, `AuctionEnded`, `Withdrawal`, `AuctionCancelled`) lưu vết vĩnh viễn trên chuỗi.
-- **Information Disclosure (Lộ thông tin)**: Giá bid được ẩn bằng hàm băm mật mã `keccak256` kèm salt 256-bit và cơ chế đặt cọc vượt mức (`deposit >= value`).
-- **Denial of Service (Từ chối dịch vụ)**: Loại bỏ hoàn toàn vòng lặp và lệnh chuyển tiền cưỡng bức (Push); áp dụng Pull-Payment cô lập lỗi cho từng tài khoản.
-- **Elevation of Privilege (Leo thang đặc quyền)**: Phân quyền qua `Ownable` (OpenZeppelin v5) và giới hạn chặt thời점 gọi hàm của chính `owner`.
+| ID | Threat | Attack Scenario | Potential Impact | On-Chain Mitigation | Residual Risk & Verification |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **T-01** | **Reentrancy on Withdrawal** | Malicious contract bidder invokes `withdraw()` and re-enters `withdraw()` inside its `receive()` fallback before its balance is zeroed. | Drains all ETH held by the auction contract. | 1. **Pull-over-Push** isolation in `withdraw()`.<br>2. **Strict CEI**: `pendingReturns[msg.sender] = 0` executed prior to `.call{value: amount}("")`.<br>3. OpenZeppelin v5 ERC-7201 `nonReentrant` guard. | **Zero** — verified against `ReentrancyAttacker` in `TC-SB-18` and `TC-EN-03`. |
+| **T-02** | **Mempool Front-Running & MEV Sniping** | In an open auction, MEV bots inspect pending transactions in the mempool and insert a slightly higher bid with higher priority gas, or snipe in the final block. | Honest bidders lose unfairly or overpay. | `SealedBidAuction.commitBid` broadcasts only an opaque `bytes32` commitment and an upper-bound `deposit`. True valuations stay off-chain until `biddingEnd` has passed, when new commitments are blocked. | `msg.value` reveals an upper bound (`value <= deposit`); mitigated by depositing `deposit > value`. |
+| **T-03** | **Commit-Copy & Cross-Contract Replay** | Attacker copies Alice's `commitment` hash in `Bidding`, waits for Alice to reveal `(value, secret)` in `Reveal`, and submits the identical pair. | Free-riding on honest price discovery or forcing ties. | Commitment formula binds both `msg.sender` and `address(this)`:<br>`keccak256(abi.encodePacked(value, secret, msg.sender, address(this)))`. | **Zero** — `TC-SB-08` proves copied commitments revert with `InvalidReveal()`. |
+| **T-04** | **Denial-of-Service (Push Refund / Gas Limit)** | 1. Iterating over `bidders[]` hits the block gas limit.<br>2. A contract bidder reverts inside `receive()`, freezing `revealBid` or `auctionEnd`. | Permanent auction freeze and locked funds. | **Zero dynamic arrays or loops** ($O(1)$ gas per call, `INV-7`). All refunds accrue in `pendingReturns` for independent pull withdrawal. | **Zero** — verified via `EthRejecter` in `TC-SB-18` and `TC-EN-03`. |
+| **T-05** | **Selective Non-Reveal (Free-Option Griefing)** | Attacker commits multiple high bids and selectively refuses to reveal unfavorable ones to manipulate auction outcomes at zero cost. | Distorts price discovery and harms seller revenue. | `unrevealedDeposits` tracks unrevealed collateral and **forfeits** 100% of unrevealed deposits to `beneficiary` upon `auctionEnd()`. | Honest users who lose their secret forfeit their deposit; mitigated in the DApp via automatic `localStorage` persistence + `.json` backup export/import. |
+| **T-06** | **Block Timestamp Manipulation** | Validators skew `block.timestamp` within protocol bounds (~12–15 seconds) near `biddingEnd` or `revealEnd`. | Marginal boundary advantage at phase cutoffs. | Phase durations (`biddingDuration`, `revealDuration`) are configured in minutes/hours (`>> 15s`), and constructor rejects zero durations (`InvalidDuration()`). | Operational: avoid deploying with durations `< 60s` on public networks. |
+| **T-07** | **Low-Entropy Commitment Brute-Force** | Because ETH bid amounts often follow round denominations, an attacker could brute-force `value` off-chain if `secret` has low entropy. | Early disclosure of bid valuations during `Bidding`. | `secret` is a full 256-bit `bytes32` salt generated via Web Crypto CSPRNG (`ethers.randomBytes(32)`). | Users manually typing weak hex strings reduce entropy; UI provides a 1-click CSPRNG generator. |
+| **T-08** | **Arithmetic Overflow & `uint96` Downcast** | Submitting `msg.value >= 2^96` wei to overflow `uint96 deposit` in the packed `Bid` struct. | Understated deposit accounting or insolvent state. | Solidity `0.8.24` enforces checked arithmetic, and `SafeCast.toUint96(msg.value)` reverts cleanly above $2^{96} - 1\text{ wei} \approx 79.2\text{B ETH}$ (exceeding total ETH supply). | **Zero**. |
+| **T-09** | **Forced Ether Injection (`selfdestruct` / Coinbase)** | Attacker forces ETH into the contract without calling `commitBid()` to break strict equality checks on `address(this).balance`. | Broken settlement if logic relies on `address(this).balance == ...`. | Internal accounting uses `highestBid`, `unrevealedDeposits`, and `pendingReturns` exclusively — `address(this).balance` is never read in contract logic (`INV-1` uses `>=`). | **Zero**. |
+| **T-10** | **Privileged Owner Misuse & Zero-Address Lockup** | 1. Deploying with `beneficiary == address(0)` burns winning funds.<br>2. Owner cancels after seeing reveals or pauses to trap user ETH. | Permanent fund loss or centralized censorship. | 1. Constructor enforces `beneficiary != address(0)` (`InvalidBeneficiary()`).<br>2. `cancelAuction()` is strictly gated by `onlyBefore(biddingEnd)`.<br>3. `withdraw()` omits `whenNotPaused` so funds remain withdrawable while paused. | Owner can temporarily pause during `Reveal`; production deployments should assign `owner` to a multisig/timelock. |
 
 ---
 
-## 3. Danh mục Kiểm tra Bảo mật Trước Bàn giao (Security Checklist)
+## 2. STRIDE Classification Summary
 
-| Kiểm tra | Bất biến / Test Case đối chiếu |
-|---|---|
-| Không có lệnh `.transfer()` / `.send()` (dễ gãy khi EIP-1884 đổi gas cost); chỉ dùng `.call{value: amount}("")` kèm kiểm tra `bool ok` | `SealedBidAuction.sol`, `EnglishAuction.sol` |
-| Mọi đường rút tiền đều cập nhật state về `0` trước khi gọi ra ngoài (CEI) | `INV-1`, `TC-SB-18` |
-| Không hàm nào chứa vòng lặp `for`/`while` phụ thuộc số lượng người chơi | `INV-7` |
-| Không ai (kể cả `owner`) hủy được phiên sau khi bước sang pha Reveal | `TC-SB-11`, guard `onlyBefore(biddingEnd)` |
-| Người dùng luôn rút được tiền của mình khi hợp đồng bị `pause()` hoặc `cancelAuction()` | `TC-SB-16`, `TC-SB-17` |
+- **Spoofing**: Prevented by EVM ECDSA transaction signatures (`msg.sender`) and explicit `msg.sender` domain binding inside every commitment hash.
+- **Tampering**: Critical auction parameters (`beneficiary`, `biddingEnd`, `revealEnd`, `minIncrement`) are declared `immutable` in bytecode and cannot be altered post-deployment.
+- **Repudiation**: Every state-mutating transaction emits an immutable on-chain event (`BidCommitted`, `BidRevealed`, `HighestBidIncreased`, `AuctionEnded`, `Withdrawal`, `AuctionCancelled`, `Paused`, `Unpaused`).
+- **Information Disclosure**: Bid valuations are concealed behind 256-bit salted `keccak256` commitments and masked on-chain via over-collateralized deposits (`deposit >= value`).
+- **Denial of Service**: Eliminated via $O(1)$ storage mappings and strict Pull-over-Push `withdraw()` isolation.
+- **Elevation of Privilege**: Restricted via OpenZeppelin `Ownable` (`onlyOwner`) combined with strict temporal guards (`onlyBefore(biddingEnd)`) that bound even the owner's authority.
+
+---
+
+## 3. Pre-Delivery Security Verification Checklist
+
+| Security Control | Contract / Test Verification |
+| :--- | :--- |
+| Zero usage of deprecated `.transfer()` / `.send()` (2,300 gas stipend hazard); uses `.call{value: amount}("")` with checked return boolean | `SealedBidAuction.sol`, `EnglishAuction.sol`, `TC-SB-18`, `TC-EN-03` |
+| Constructor validates non-zero `beneficiary`, phase durations, and `minIncrement` | `TC-SB-00d`, `TC-EN-00c` |
+| Every withdrawal path zeroes state balances prior to external interaction (CEI + `nonReentrant`) | `INV-1`, `TC-SB-18`, `TC-EN-03` |
+| Zero loops or dynamic arrays scaling with participant count | `INV-7` |
+| Neither `owner` nor any external caller can cancel an auction once `Bidding` ends | `TC-SB-02`, `TC-EN-04` |
+| Users can withdraw unlocked refunds at all times, including during `Paused` or `Cancelled` states | `TC-SB-16`, `TC-SB-17`, `TC-EN-07` |

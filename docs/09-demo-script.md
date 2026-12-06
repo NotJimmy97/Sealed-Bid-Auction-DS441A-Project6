@@ -1,67 +1,57 @@
-# 09 · Kịch bản Live Demo 10 Phút trên Ganache
+# 09 · 10-Minute Live Demonstration Guide on Ganache
 
-Kịch bản trình diễn trực tiếp đáp ứng **AC-DEL-04**, phân vai rõ ràng trên mạng cục bộ Ganache + MetaMask + DApp Frontend, kèm phương án dự phòng bằng CLI.
-
----
-
-## 1. Phân vai & Dữ liệu Chuẩn bị
-
-Khi khởi chạy `npm run node` (`ganache --chain.chainId 1337 --wallet.deterministic --wallet.totalAccounts 6`), các tài khoản có sẵn 1000 ETH:
-
-| Vai trò | Tài khoản Ganache | Giá Bid thật (`value`) | Tiền cọc gửi (`deposit`) | Hành vi trong Demo | Kết quả kỳ vọng |
-|---|---|---:|---:|---|---|
-| **Auctioneer / Beneficiary** | Account #0 | — | — | Deploy hợp đồng, nhận tiền thắng cuộc + cọc bị tịch thu | Nhận `1.5 ETH` (từ B) + `2.0 ETH` (cọc phạt của C) = **`3.5 ETH`** |
-| **Bidder A** (Trung thực, thua) | Account #1 | `1.0 ETH` | `1.0 ETH` | Commit đúng, Reveal đúng | Rút lại đủ **`1.0 ETH`** qua `withdraw()` |
-| **Bidder B** (Trung thực, thắng, che giá) | Account #2 | `1.5 ETH` | `3.0 ETH` | Đặt cọc gấp đôi giá thật để ẩn cận trên; Reveal đúng | Thắng đấu giá; rút lại phần cọc dư **`1.5 ETH`** |
-| **Bidder C** (Gian lận / Bỏ cuộc) | Account #3 | `2.0 ETH` | `2.0 ETH` | Thử Reveal sai `secret` (bị Revert `InvalidReveal`), sau đó hết giờ không reveal | Bị tịch thu **`2.0 ETH`** tiền cọc chuyển cho Beneficiary |
+Structured live presentation script fulfilling **`AC-DEL-04`**, conducted **100% in English** using the production Web3 DApp, real **MetaMask** accounts, and a local **Ganache** blockchain (`chainId = 1337` with 2-second block mining).
 
 ---
 
-## 2. Chuẩn bị Trước Giờ Trình diễn (Pre-Demo Checklist — 2 phút trước khi bấm giờ)
+## 1. Participant Roles & Prepared Valuation Matrix
 
-1. **Terminal 1 — Khởi chạy Ganache**:
+Running `npm run node` starts a deterministic 6-account Ganache network (`1000 ETH` per account) mining blocks every 2 seconds (`--miner.blockTime 2`) so on-chain `block.timestamp` progresses naturally without artificial time manipulation:
+
+| Role in Presentation | Ganache Account | True Bid (`value`) | Sent Deposit (`deposit`) | Planned Action | Expected Settlement Outcome |
+| :--- | :--- | ---: | ---: | :--- | :--- |
+| **Owner / Beneficiary** | Account `#0` | — | — | Deploys contracts; finalizes settlement; withdraws proceeds | Collects `1.5 ETH` (winning bid) + `2.0 ETH` (forfeited C) = **`3.5 ETH`** |
+| **Bidder A** *(Honest Loser)* | Account `#1` | `1.0 ETH` | `1.0 ETH` | Commits in Phase 1; reveals honestly in Phase 2 | Reclaims full **`1.0 ETH`** refund via `withdraw()` |
+| **Bidder B** *(Honest Winner, Masked)* | Account `#2` | `1.5 ETH` | `3.0 ETH` | Over-deposits `3.0 ETH` to hide `1.5 ETH` valuation; reveals honestly | Wins auction at `1.5 ETH`; reclaims **`1.5 ETH`** excess deposit via `withdraw()` |
+| **Bidder C** *(Invalid Reveal / Forfeited)* | Account `#3` | `2.0 ETH` | `2.0 ETH` | Demonstrates `InvalidReveal` revert on tampered secret, then misses deadline | `2.0 ETH` unrevealed deposit forfeited to Beneficiary at `auctionEnd()` |
+
+---
+
+## 2. Pre-Demo Setup Checklist (2 Minutes Before Presenting)
+
+1. **Terminal 1 — Start Deterministic Ganache Node (2s Block Time)**:
    ```bash
    npm run node
    ```
-2. **Terminal 2 — Deploy hợp đồng với thời lượng ngắn phục vụ Demo (90s Bidding + 90s Reveal)**:
+2. **Terminal 2 — Deploy Contracts (Default `60s` Bidding + `60s` Reveal for Live Demo)**:
    ```bash
-   BIDDING_DURATION=90 REVEAL_DURATION=90 npm run deploy:ganache
+   npm run deploy:ganache
    ```
-3. **Terminal 3 — Mở giao diện DApp**:
+   *(Override via `BIDDING_DURATION=120 REVEAL_DURATION=120 npm run deploy:ganache` if extra time is needed).*
+3. **Terminal 3 — Serve the Web3 Frontend**:
    ```bash
    npm run frontend
-   # Mở trình duyệt tại http://localhost:5173
    ```
-4. **MetaMask**: Đảm bảo đã import Private Key của Account #0, #1, #2, #3 từ màn hình Ganache và đang chọn mạng `Ganache Local (chainId 1337)`.
+4. **Browser & MetaMask**:
+   - Open `http://127.0.0.1:5173`. Confirm the top-right language switcher is set to **`EN`** ( briefly click `VI` $\rightarrow$ `EN` to demonstrate instantaneous bilingual support).
+   - Ensure Ganache Accounts `#0`, `#1`, `#2`, and `#3` are imported into MetaMask on **Ganache Local (`http://127.0.0.1:8545`, Chain ID `1337`)**.
 
 ---
 
-## 3. Dòng thời gian Trình diễn Chi tiết (10 Phút)
+## 3. Minute-by-Minute 10-Minute Live Walkthrough
 
-| Phút | Giai đoạn | Thao tác trực tiếp trên màn hình | Điểm nhấn thuyết trình & Quan sát trên UI |
-|---|---|---|---|
-| **00:00 – 01:30** | **Mở đầu & Kiến trúc** | Trình chiếu nhanh sơ đồ Commit-Reveal ([`docs/04-diagrams.md`](04-diagrams.md)) và giao diện DApp vừa kết nối Account #0. | Giải thích tại sao đấu giá mở bị bot MEV front-run và cách `commitment = keccak256(value, secret, bidder, auction)` khóa thông tin. Chỉ ra `#phase-label = Bidding` và đồng hồ đếm ngược. |
-| **01:30 – 04:00** | **Pha 1: Commit 3 lượt bid ẩn danh** | • **Chuyển MetaMask sang Account #1 (Bidder A)**: Nhập `Giá bid = 1.0`, `Tiền cọc = 1.0`, bấm **Tạo** secret -> bấm **Gửi commit**.<br>• **Chuyển sang Account #2 (Bidder B)**: Nhập `Giá bid = 1.5`, `Tiền cọc = 3.0`, bấm **Tạo** -> **Tải file secret** -> **Gửi commit**.<br>• **Chuyển sang Account #3 (Bidder C)**: Nhập `Giá bid = 2.0`, `Tiền cọc = 2.0`, bấm **Tạo** -> **Gửi commit**. | • Quan sát `#event-log` hiện 3 sự kiện `BidCommitted` với chuỗi hash `0x...` hoàn toàn không thể suy ngược ra giá.<br>• Nhấn mạnh: Dù Bidder B đặt cọc 3.0 ETH cao hơn Bidder C (2.0 ETH), không ai biết giá thật của B chỉ là 1.5 ETH.<br>• `#highest-bid` vẫn hiển thị `0.0 ETH`. |
-| **04:00 – 07:00** | **Pha 2: Reveal hợp lệ & Bắt lỗi gian lận** | *(Đợi đồng hồ qua mốc 90s hoặc chạy lệnh tua thời gian ở Mục 4)* -> `#phase-label` chuyển sang **Reveal**.<br>• **Account #1 (A)**: Bấm **Điền từ bản lưu** -> bấm **Reveal**. Thành công!<br>• **Account #3 (C — Demo Revert)**: Bấm **Điền từ bản lưu**, cố tình sửa 1 ký tự cuối của `Secret` (hoặc nâng `Giá bid` lên `2.5`) -> bấm **Reveal**.<br>• **Account #2 (B)**: Bấm **Điền từ bản lưu** (`value=1.5`) -> bấm **Reveal**. | • Sau khi A reveal: `#highest-bid` tăng lên `1.0 ETH`.<br>• Khi C sửa secret/value: MetaMask/UI bật `#toast` màu đỏ báo **`InvalidReveal()`** — chứng minh hợp đồng chặn đứng hành vi đổi giá sau khi đã cam kết.<br>• Sau khi B reveal `1.5 ETH`: `#highest-bid` cập nhật thành `1.5 ETH`, đồng thời `#pending-returns` của B lập tức có `1.5 ETH` (phần cọc dư `3.0 - 1.5`) và của A có `1.0 ETH`. |
-| **07:00 – 09:00** | **Pha 3: Kết thúc & Rút tiền Pull-Payment** | *(Đợi hết 90s pha Reveal)* -> `#phase-label` chuyển sang **Ended** (C không reveal kịp).<br>• Bấm nút **`auctionEnd()`**: Sự kiện `AuctionEnded(winner: B, amount: 1.5 ETH)` xuất hiện.<br>• **Account #1 (A)**: Thấy `#pending-returns = 1.0 ETH` -> bấm **Withdraw**.<br>• **Account #2 (B)**: Thấy `#pending-returns = 1.5 ETH` -> bấm **Withdraw**.<br>• **Account #0 (Beneficiary)**: Thấy `#pending-returns = 3.5 ETH` -> bấm **Withdraw**. | • Giải thích tại sao Beneficiary nhận được `3.5 ETH` (`1.5 ETH` tiền thắng của B + `2.0 ETH` tiền cọc bị tịch thu của C do không reveal).<br>• Giải thích mẫu **Pull-over-Push**: mỗi người tự bấm `Withdraw`, nếu 1 người gặp lỗi không làm ảnh hưởng người khác. |
-| **09:00 – 10:00** | **Tổng kết & Đối chiếu Gas / Tests** | Chuyển sang Terminal chạy nhanh `npm test` (`28 passing`), `npm run coverage` (`100% coverage`) hoặc chiếu bảng kết quả kiểm thử tự động & số liệu Gas trong [`docs/report/technical-report.md`](report/technical-report.md). | Tóm tắt 3 ưu thế đã chứng minh: Bảo mật thông tin giá, Chống Reentrancy/DoS bằng Pull-Payment, và Tối ưu Gas qua Struct Packing + Custom Errors (`-13.77%` deploy gas, `-20.08%` lifecycle gas). |
+| Time Window | Segment | Live Screen Actions | Key Technical Talking Points |
+| :--- | :--- | :--- | :--- |
+| **00:00 – 01:15** | **1. Problem & Architecture** | Connect MetaMask as **Account `#0` (`Owner · Auctioneer`)**. Point out the live `Bidding` stepper, countdown timer, and `EN | VI` language toggle. | Explain why public mempools break open auctions via MEV front-running, and how `keccak256(value, secret, msg.sender, address(this))` + `deposit >= value` seals valuations. |
+| **01:15 – 03:30** | **2. Phase 1: Sealed Commitments** | • Switch MetaMask to **Account `#1` (Bidder A)**: enter `True Bid = 1.0`, `Deposit = 1.0`, click **Generate**, click **Submit Commit**.<br>• Switch to **Account `#2` (Bidder B)**: enter `True Bid = 1.5`, `Deposit = 3.0`, click **Generate** $\rightarrow$ **Export Secret (.json)** $\rightarrow$ **Submit Commit**.<br>• Switch to **Account `#3` (Bidder C)**: enter `True Bid = 2.0`, `Deposit = 2.0`, click **Generate** $\rightarrow$ **Submit Commit**. | • Highlight the **On-Chain Event Ledger**: three `BidCommitted` events appear with opaque hashes.<br>• Point out that `Highest Revealed Bid` is still `0.0 ETH` while `Unrevealed Deposits` equals `6.0 ETH`. Even though B deposited `3.0 ETH` (> C's `2.0 ETH`), nobody knows B's true bid is `1.5 ETH`. |
+| **03:30 – 05:00** | **3. Live Contrast: Open English Auction** *(while Sealed Bidding timer completes)* | Click the **Open English Auction** tab.<br>• As **Account `#1`**, place an open bid of `1.0 ETH`.<br>• Switch to **Account `#2`**, click **Fill Min Next Bid** (`1.01 ETH`), raise to `1.2 ETH`, and submit.<br>• Switch back to **Account `#1`**, observe `pendingReturns = 1.0 ETH`, and click **Withdraw Outbid Refund**. | • Contrast live: in `EnglishAuction`, `1.0 ETH` and `1.2 ETH` are exposed immediately in cleartext on-chain, allowing trivial outbidding by `minIncrement`, whereas Sealed-Bid kept all three valuations completely hidden! |
+| **05:00 – 07:30** | **4. Phase 2: Honest Reveals & Fraud Prevention** | Return to the **Sealed-Bid Auction** tab (now automatically in **`Reveal`** phase via Ganache's 2-second block clock).<br>• **Account `#1` (A)**: Click **Auto-Fill Saved Secret** $\rightarrow$ **Reveal Bid** (`Highest Revealed Bid` becomes `1.0 ETH`).<br>• **Account `#3` (C — Revert Demo)**: Click **Auto-Fill Saved Secret**, change `Committed Bid Value` from `2.0` to `2.5` (or alter 1 hex char of secret) $\rightarrow$ click **Reveal Bid** (reverts!). Leave C unrevealed.<br>• **Account `#2` (B)**: Click **Import Secret (.json)** (or **Auto-Fill**) $\rightarrow$ **Reveal Bid** (`1.5 ETH`). | • When C tampers with its bid, the DApp decodes Solidity's `InvalidReveal()` custom error in a red toast — proving cryptographic immutability.<br>• When B reveals `1.5 ETH`, B becomes `Leading Bidder` (`1.5 ETH`), A's `1.0 ETH` moves to `pendingReturns[A]`, and B's `1.5 ETH` excess deposit (`3.0 - 1.5`) is immediately credited to `pendingReturns[B]`. |
+| **07:30 – 09:15** | **5. Phase 3: Settlement & Pull-Payment Withdrawals** | Once the `Reveal` countdown expires (`Phase = Ended`, C's `2.0 ETH` still unrevealed):<br>• Click **Finalize Auction** (`auctionEnd()`).<br>• **Account `#1` (A)**: Click **Withdraw Funds** (`+1.0 ETH`).<br>• **Account `#2` (B)**: Click **Withdraw Funds** (`+1.5 ETH` excess refund).<br>• **Account `#0` (Beneficiary)**: Observe `pendingReturns = 3.5 ETH` $\rightarrow$ click **Withdraw Funds** (`+3.5 ETH`). | • Explain why Beneficiary receives `3.5 ETH` (`1.5 ETH` winning bid from B + `2.0 ETH` forfeited deposit from C to deter selective non-reveal griefing).<br>• Emphasize **Pull-over-Push** (`CEI + nonReentrant`): every participant pulls independently, preventing `receive()` revert DoS and leaving `0 ETH` locked in the contract. |
+| **09:15 – 10:00** | **6. Verification & Gas Summary** | Show Terminal running `npm test` (`33 passing`, `100%` coverage) and highlight the Gas Optimization summary in [`docs/report/technical-report.md`](report/technical-report.md). | Conclude with measured gas highlights: **-16.39%** deployment cost, **-21.40% to -23.25%** `revealBid` gas via 2-slot `Bid` struct packing, and the $k \ge 3$ gas crossover vs. English Auction. |
 
 ---
 
-## 4. Mẹo Kỹ thuật & Phương án Dự phòng (Troubleshooting)
+## 4. Operational Troubleshooting
 
-1. **Tua nhanh thời gian trên Ganache không cần chờ 90 giây**:
-   Có thể bấm trực tiếp nút **Tua tới Pha Reveal** (`#btn-advance-reveal`) / **Tua tới Pha Ended** (`#btn-advance-end`) ngay trên giao diện DApp, hoặc mở một terminal phụ và chạy:
-   ```bash
-   npx hardhat console --network ganache
-   > await network.provider.send("evm_increaseTime", [95])
-   > await network.provider.send("evm_mine", [])
-   ```
-2. **Lỗi lệch Nonce trên MetaMask sau khi khởi động lại Ganache**:
-   Vào MetaMask → *Settings* → *Advanced* → bấm **Clear activity tab data** (Reset account), hoặc sử dụng trực tiếp bộ chọn vai trò `#role-selector` (Dual-Mode Local RPC) trên thanh đầu trang.
-3. **Phương án dự phòng bằng CLI (`scripts/demo-scenario.js`)**:
-   Nếu trình duyệt hoặc tiện ích MetaMask gặp sự cố ngoài ý muốn, toàn bộ kịch bản 4 vai trên có thể chạy tự động 100% trên terminal bằng lệnh:
-   ```bash
-   npm run demo
-   ```
-   Bằng chứng log thực thi chuẩn đã được lưu tại [`docs/evidence/demo-output.txt`](evidence/demo-output.txt) (cùng bộ bằng chứng [`test-output.txt`](evidence/test-output.txt), [`gas-report.txt`](evidence/gas-report.txt), [`coverage-output.txt`](evidence/coverage-output.txt)).
+- **MetaMask Nonce Mismatch After Restarting Ganache**: Whenever `npm run node` is restarted from block `0`, reset MetaMask's cached transaction history via *MetaMask → Settings → Advanced → Clear activity tab data*.
+- **Adjusting Phase Windows**: Default deployment uses `60s` Bidding + `60s` Reveal for balanced live demonstration. Override via environment variables if needed (e.g., `BIDDING_DURATION=120 REVEAL_DURATION=120 npm run deploy:ganache`).

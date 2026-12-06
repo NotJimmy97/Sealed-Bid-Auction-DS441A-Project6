@@ -1,10 +1,10 @@
-# 04 · Sơ đồ Kiến trúc & Luồng Hoạt động (Mermaid v11 Diagrams)
+# 04 · Contract Architecture & Workflow Diagrams (Mermaid v11)
 
-Tài liệu tập hợp toàn bộ sơ đồ UML/Mermaid dùng cho thiết kế kỹ thuật và Báo cáo 4–6 trang ([report-outline.md](report/report-outline.md)).
+Unified UML and workflow diagrams supporting the system specification and the 4–6 page Technical Report ([`report/technical-report.md`](report/technical-report.md)).
 
 ---
 
-## 1. Sơ đồ Lớp Hợp đồng (Contract Class Diagram)
+## 1. Smart Contract Class Diagram
 
 ```mermaid
 classDiagram
@@ -18,6 +18,7 @@ classDiagram
         +HighestBidIncreased(address bidder, uint256 amount)*
         +AuctionEnded(address winner, uint256 amount)*
         +Withdrawal(address account, uint256 amount)*
+        +AuctionCancelled()*
     }
 
     class Ownable {
@@ -72,10 +73,13 @@ classDiagram
         +uint256 minIncrement
         +address highestBidder
         +bool ended
+        +bool cancelled
         +uint256 highestBid
         +mapping~address, uint256~ pendingReturns
+        +currentPhase() Phase
         +minNextBid() uint256
         +bid() payable
+        +cancelAuction()
         +withdraw()
         +auctionEnd()
     }
@@ -92,9 +96,9 @@ classDiagram
 
 ---
 
-## 2. Máy Trạng thái Hữu hạn — SealedBidAuction (State Machine Diagram)
+## 2. Finite State Machine — `SealedBidAuction`
 
-Pha của hợp đồng được suy diễn hàm thuần theo thời gian (`block.timestamp`) kết hợp cờ `ended` / `cancelled`:
+Contract phases are derived deterministically via `currentPhase()` from `block.timestamp` and the packed boolean flags `ended` and `cancelled`:
 
 ```mermaid
 stateDiagram-v2
@@ -120,37 +124,37 @@ stateDiagram-v2
         AwaitingSettlement --> Settled : "auctionEnd() [pendingReturns[beneficiary] += highestBid + unrevealedDeposits]"
     }
 
-    Cancelled --> [*] : "withdraw() hoàn 100% deposit"
-    Ended --> [*] : "withdraw() hoàn tiền dư / tiền thắng"
+    Cancelled --> [*] : "withdraw() refunds 100% of deposit"
+    Ended --> [*] : "withdraw() settles refunds & payout"
 
     note right of Bidding
-        Khi Paused (pause()):
-        - commitBid() và revealBid() bị chặn (EnforcedPause)
-        - withdraw() luôn mở để bảo vệ tài sản người dùng
+        Emergency Pause (pause()):
+        - Blocks commitBid() and revealBid() (EnforcedPause)
+        - Keeps withdraw() open so user funds are never frozen
     end note
 ```
 
 ---
 
-## 3. Biểu đồ Tuần tự — Luồng Commit-Reveal-Withdraw (Sequence Diagram)
+## 3. Sequence Diagram — Commit-Reveal-Withdraw Lifecycle
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor A as Bidder A (1.0 ETH)
-    actor B as Bidder B (1.5 ETH, cọc 3.0 ETH)
-    actor C as Bidder C (2.0 ETH, quên reveal)
-    participant FE as Frontend (ethers v6)
+    actor B as Bidder B (1.5 ETH bid, 3.0 ETH deposit)
+    actor C as Bidder C (2.0 ETH, fails to reveal)
+    participant FE as Web3 DApp (ethers v6)
     participant SC as SealedBidAuction
     actor Ben as Beneficiary
 
-    Note over A,SC: Pha 1: Bidding (block.timestamp < biddingEnd)
-    A->>FE: Nhập value=1.0, deposit=1.0, sinh secret_A
+    Note over A,SC: Phase 1: Bidding (block.timestamp < biddingEnd)
+    A->>FE: Enter value=1.0, deposit=1.0, generate secret_A
     FE->>FE: C_A = keccak256(1.0, secret_A, A, SC)
     A->>SC: commitBid(C_A) {value: 1.0 ETH}
     SC-->>FE: emit BidCommitted(A, C_A, 1.0 ETH)
 
-    B->>FE: Nhập value=1.5, deposit=3.0 (che giá), sinh secret_B
+    B->>FE: Enter value=1.5, deposit=3.0 (masks bid), generate secret_B
     FE->>FE: C_B = keccak256(1.5, secret_B, B, SC)
     B->>SC: commitBid(C_B) {value: 3.0 ETH}
     SC-->>FE: emit BidCommitted(B, C_B, 3.0 ETH)
@@ -158,31 +162,31 @@ sequenceDiagram
     C->>SC: commitBid(C_C) {value: 2.0 ETH}
     SC-->>FE: emit BidCommitted(C, C_C, 2.0 ETH)
 
-    Note over A,SC: Pha 2: Reveal (biddingEnd <= block.timestamp < revealEnd)
+    Note over A,SC: Phase 2: Reveal (biddingEnd <= block.timestamp < revealEnd)
     A->>SC: revealBid(1.0 ETH, secret_A)
     SC-->>FE: highestBidder=A, highestBid=1.0 ETH, emit HighestBidIncreased
 
     B->>SC: revealBid(1.5 ETH, secret_B)
-    SC-->>FE: pendingReturns[A]+=1.0, pendingReturns[B]+=1.5 (dư), highestBidder=B, highestBid=1.5
+    SC-->>FE: pendingReturns[A]+=1.0, pendingReturns[B]+=1.5 (excess), highestBidder=B, highestBid=1.5
 
-    Note over C,SC: Bidder C không gọi revealBid trước revealEnd (unrevealedDeposits = 2.0 ETH)
+    Note over C,SC: Bidder C misses revealEnd deadline (unrevealedDeposits = 2.0 ETH)
 
-    Note over A,Ben: Pha 3: Ended & Pull-Payment Withdrawal (block.timestamp >= revealEnd)
+    Note over A,Ben: Phase 3: Ended & Pull-Payment Settlement (block.timestamp >= revealEnd)
     A->>SC: withdraw()
-    SC-->>A: Chuyển 1.0 ETH (emit Withdrawal)
+    SC-->>A: Transfer 1.0 ETH (emit Withdrawal)
 
     B->>SC: withdraw()
-    SC-->>B: Chuyển 1.5 ETH phần cọc dư (emit Withdrawal)
+    SC-->>B: Transfer 1.5 ETH excess deposit (emit Withdrawal)
 
     Ben->>SC: auctionEnd()
-    SC-->>FE: pendingReturns[Ben] += 1.5 (highestBid) + 2.0 (forfeited C) = 3.5 ETH
+    SC-->>FE: pendingReturns[Ben] += 1.5 (winning bid) + 2.0 (forfeited C) = 3.5 ETH
     Ben->>SC: withdraw()
-    SC-->>Ben: Chuyển 3.5 ETH (emit Withdrawal)
+    SC-->>Ben: Transfer 3.5 ETH (emit Withdrawal)
 ```
 
 ---
 
-## 4. Biểu đồ Tuần tự — EnglishAuction Đối chuẩn
+## 4. Sequence Diagram — `EnglishAuction` Baseline Comparison
 
 ```mermaid
 sequenceDiagram
@@ -192,43 +196,43 @@ sequenceDiagram
     participant EA as EnglishAuction
     actor Ben as Beneficiary
 
-    Note over A,EA: Bidding Phase (t < biddingEnd)
+    Note over A,EA: Bidding Phase (block.timestamp < biddingEnd)
     A->>EA: bid() {value: 1.0 ETH}
-    EA-->>A: highestBidder=A, highestBid=1.0 ETH
+    EA-->>A: highestBidder=A, highestBid=1.0 ETH (public on-chain)
 
     B->>EA: bid() {value: 1.5 ETH >= 1.0 + minIncrement}
     EA-->>B: pendingReturns[A] += 1.0 ETH, highestBidder=B, highestBid=1.5 ETH
 
     A->>EA: withdraw()
-    EA-->>A: Hoàn 1.0 ETH (Pull-Payment)
+    EA-->>A: Refund 1.0 ETH via Pull-Payment
 
-    Note over A,Ben: Sau biddingEnd (t >= biddingEnd)
+    Note over A,Ben: Ended Phase (block.timestamp >= biddingEnd)
     Ben->>EA: auctionEnd()
     EA-->>Ben: pendingReturns[Ben] += 1.5 ETH (emit AuctionEnded)
     Ben->>EA: withdraw()
-    EA-->>Ben: Chuyển 1.5 ETH
+    EA-->>Ben: Transfer 1.5 ETH
 ```
 
 ---
 
-## 5. Lưu đồ Xử lý `revealBid(value, secret)` (Control-Flow Flowchart)
+## 5. Control-Flow Flowchart — `revealBid(value, secret)`
 
 ```mermaid
 flowchart TD
-    Start(["revealBid(value, secret)"]) --> G1{"!paused & !cancelled &<br/>biddingEnd <= t < revealEnd?"}
-    G1 -- "Sai" --> RevPhase["Revert EnforcedPause / AuctionCancelledError / TooEarly / TooLate"]
-    G1 -- "Đúng" --> G2{"bids[sender].commitment != 0?"}
-    G2 -- "Sai" --> RevNo["Revert NoCommitment()"]
-    G2 -- "Đúng" --> G3{"!bids[sender].revealed?"}
-    G3 -- "Sai" --> RevDup["Revert AlreadyRevealed()"]
-    G3 -- "Đúng" --> G4{"keccak256(value, secret, sender, this)<br/>== commitment?"}
-    G4 -- "Sai" --> RevHash["Revert InvalidReveal()"]
-    G4 -- "Đúng" --> G5{"deposit >= value?"}
-    G5 -- "Sai" --> RevDep["Revert InsufficientDeposit(deposit, value)"]
-    G5 -- "Đúng" --> Mark["bids[sender].revealed = true<br/>unrevealedDeposits -= deposit"]
+    Start(["revealBid(value, secret)"]) --> G1{"!paused & !cancelled & biddingEnd <= t < revealEnd?"}
+    G1 -- "No" --> RevPhase["Revert EnforcedPause / AuctionCancelledError / TooEarly / TooLate"]
+    G1 -- "Yes" --> G2{"bids[sender].commitment != 0?"}
+    G2 -- "No" --> RevNo["Revert NoCommitment()"]
+    G2 -- "Yes" --> G3{"!bids[sender].revealed?"}
+    G3 -- "No" --> RevDup["Revert AlreadyRevealed()"]
+    G3 -- "Yes" --> G4{"keccak256(value, secret, sender, this) == commitment?"}
+    G4 -- "No" --> RevHash["Revert InvalidReveal()"]
+    G4 -- "Yes" --> G5{"deposit >= value?"}
+    G5 -- "No" --> RevDep["Revert InsufficientDeposit(deposit, value)"]
+    G5 -- "Yes" --> Mark["bids[sender].revealed = true; unrevealedDeposits -= deposit"]
     Mark --> G6{"value > highestBid?"}
-    G6 -- "Đúng (New Highest)" --> UpdHigh["Nếu highestBidder != 0:<br/>pendingReturns[highestBidder] += highestBid<br/>highestBidder = sender; highestBid = value<br/>pendingReturns[sender] += (deposit - value)<br/>emit HighestBidIncreased + BidRevealed(true)"]
-    G6 -- "Sai (Loser / Tie)" --> RefundAll["pendingReturns[sender] += deposit<br/>emit BidRevealed(false)"]
-    UpdHigh --> End(["Kết thúc giao dịch"])
+    G6 -- "Yes (New Leader)" --> UpdHigh["Credit old highestBid to old leader; set highestBidder = sender, highestBid = value; credit (deposit - value) to sender; emit HighestBidIncreased + BidRevealed(true)"]
+    G6 -- "No (Loser / Tie)" --> RefundAll["pendingReturns[sender] += deposit; emit BidRevealed(false)"]
+    UpdHigh --> End(["Transaction Confirmed"])
     RefundAll --> End
 ```

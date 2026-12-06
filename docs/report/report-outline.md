@@ -1,28 +1,28 @@
-# Đề cương Báo cáo Kỹ thuật (4 – 6 Trang · AC-DEL-03)
+# Technical Report Outline & Deliverable Checklist (4–6 Pages · `AC-DEL-03`)
 
-> **Bản báo cáo kỹ thuật hoàn chỉnh (4–6 trang)**: [**`docs/report/technical-report.md`**](technical-report.md)
+> **Complete Consolidated Report**: [**`docs/report/technical-report.md`**](technical-report.md)
 
-Tài liệu này là khung cấu trúc chuẩn cho bản báo cáo nộp cuối kỳ của **Team 21 (Project 6: Sealed-Bid Auction)**. Toàn bộ nội dung chi tiết, biểu đồ và bảng biểu đã được biên soạn trong các file `docs/01..09` và được tổng hợp thành văn bản thống nhất tại [`docs/report/technical-report.md`](technical-report.md).
-
----
-
-## Phân bổ Dung lượng (Tổng: 5.0 – 5.5 trang A4, cỡ chữ 11pt)
-
-| Mục | Tiêu đề Phần trong Báo cáo ([`technical-report.md`](technical-report.md)) | Độ dài mục tiêu | Nguồn nội dung lắp ghép từ `docs/` | Hình vẽ / Bảng biểu bắt buộc |
-|---|---|---:|---|---|
-| **1** | **Giới thiệu & Bài toán Đấu giá Phi tập trung** | `0.5 trang` | [`01-requirements.md`](../01-requirements.md) §1–2 | Bảng phạm vi hệ thống |
-| **2** | **Kiến trúc Hệ thống & Thiết kế Hợp đồng** | `1.5 trang` | [`02-architecture.md`](../02-architecture.md) §1–6<br>[`03-contract-spec.md`](../03-contract-spec.md) §1–2 | • Sơ đồ bối cảnh hệ thống (`02` §1)<br>• Bảng so sánh Sealed-Bid vs English Auction (`02` §5)<br>• Bảng quyết định thiết kế ADR-01..08 (`02` §6) |
-| **3** | **Sơ đồ Thiết kế Hợp đồng (UML / Mermaid)** | `1.0 trang` | [`04-diagrams.md`](../04-diagrams.md) §1–5 | • Class Diagram (`04` §1)<br>• FSM State Diagram (`04` §2)<br>• Sequence Diagram Commit-Reveal-Withdraw (`04` §3)<br>• Flowchart `revealBid` (`04` §5) |
-| **4** | **Phân tích Bảo mật (Security Considerations)** | `1.0 trang` | [`05-security.md`](../05-security.md) §1–3 | • Bảng Threat Matrix T-01..T-10 (`05` §1)<br>• Giải thích chi tiết: Reentrancy (CEI + Pull), Front-running/MEV, Commit-Copy Attack, DoS, Timestamp |
-| **5** | **Phân tích & Tối ưu hóa Chi phí Gas** | `0.75 trang` | [`06-gas-optimization.md`](../06-gas-optimization.md) §1–4 | • Bảng Gas theo hàm từ `hardhat-gas-reporter` (`06` §2)<br>• Bảng so sánh Trước/Sau tối ưu hóa Struct Packing (`uint96` + `bool`), `immutable`, Custom Errors, Storage Caching (`06` §4) |
-| **6** | **Kiểm thử Tự động, DApp & Kết luận** | `0.75 trang` | [`07-test-plan.md`](../07-test-plan.md)<br>[`08-frontend-spec.md`](../08-frontend-spec.md)<br>[`09-demo-script.md`](../09-demo-script.md) | • Tóm tắt ma trận 28 test cases (`28 passing`, `100% coverage`) & bằng chứng tại [`docs/evidence/`](../evidence/)<br>• Kiến trúc DApp Dual-Mode kết nối Ganache / MetaMask |
+Structural blueprint and page-budget specification for Team 21's final academic report (**Project 6 — Sealed-Bid Auction**), calibrated to render cleanly within **4 to 6 A4 pages** (11pt body font, single-spaced tables and compact diagrams).
 
 ---
 
-## Danh mục Kiểm tra Hoàn tất Báo cáo (`AC-DEL-03`)
+## Page Budget Allocation (Target: ~5.0–5.5 Pages A4)
 
-- [x] Toàn bộ bảng số liệu trong [`docs/06-gas-optimization.md`](../06-gas-optimization.md) và [`docs/report/technical-report.md`](technical-report.md) đã được điền số đo thực tế từ [`docs/evidence/gas-report.txt`](../evidence/gas-report.txt).
-- [x] Đính kèm log chạy `npx hardhat test` ([`docs/evidence/test-output.txt`](../evidence/test-output.txt) — `28 passing`, 100% pass, bao gồm các ca revert `TooEarly`, `TooLate`, `InvalidReveal`, `InsufficientDeposit`, `NothingToWithdraw`, `OwnableUnauthorizedAccount`) và `npx hardhat coverage` ([`docs/evidence/coverage-output.txt`](../evidence/coverage-output.txt) — `100%` Statements/Branches/Functions/Lines).
-- [x] Công thức commitment trong báo cáo khớp 100% với code:
-  $$\text{commitment} = \text{keccak256}(\text{abi.encodePacked}(\text{value}, \text{secret}, \text{msg.sender}, \text{address(this)}))$$
-- [x] Giải thích rõ lý do chọn chính sách **tịch thu tiền cọc (forfeit)** đối với các bid không reveal dưới góc nhìn Lý thuyết Trò chơi.
+| Section | Report Heading ([`technical-report.md`](technical-report.md)) | Target Length | Source Specification Docs | Included Figures & Tables |
+| :---: | :--- | ---: | :--- | :--- |
+| **1** | **Introduction & Motivation** | `0.6 pages` | [`01-requirements.md`](../01-requirements.md) | System scope & adversarial mempool motivation |
+| **2** | **Protocol Design & Comparison with Open English Auction** | `1.3 pages` | [`02-architecture.md`](../02-architecture.md)<br>[`03-contract-spec.md`](../03-contract-spec.md) | • Domain-separated commitment equation<br>• Multi-dimensional comparison table (`SealedBidAuction` vs. `EnglishAuction`)<br>• Key design decisions (forfeiture, Pull-Payment, timestamp FSM) |
+| **3** | **Smart Contract Architecture & Diagrams** | `1.1 pages` | [`03-contract-spec.md`](../03-contract-spec.md)<br>[`04-diagrams.md`](../04-diagrams.md) | • Storage slot layout (`Bid` 2-slot packing)<br>• UML Class Diagram & FSM State Diagram<br>• Commit-Reveal-Withdraw Sequence Diagram |
+| **4** | **Security Analysis** | `1.0 pages` | [`05-security.md`](../05-security.md) | • Threat Matrix (`T-01..T-10`) & formal solvency invariants (`INV-1..7`)<br>• Reentrancy, Front-Running/MEV, Commit-Copy, Push-DoS & Owner bounds |
+| **5** | **Gas Cost Measurement & Optimization Analysis** | `0.9 pages` | [`06-gas-optimization.md`](../06-gas-optimization.md) | • Empirical `hardhat-gas-reporter` function table<br>• Break-even model ($k^* \approx 2.83$) vs. `EnglishAuction`<br>• Controlled ablation table across 4 EVM optimizations |
+| **6** | **Automated Testing, Web3 DApp & Conclusion** | `0.6 pages` | [`07-test-plan.md`](../07-test-plan.md)<br>[`08-frontend-spec.md`](../08-frontend-spec.md) | • Summary of 33 automated tests (`100%` coverage across all metrics)<br>• EIP-1193 MetaMask DApp & `EN | VI` localization summary |
+
+---
+
+## Final Deliverable Verification Checklist
+
+- [x] **Team Metadata Included**: Team 21 — Nguyễn Nhật Tú (`29211438698`) & Phạm Minh Toàn (`29211460545`).
+- [x] **100% English Documentation**: Report, modular docs (`01..09`), `README.md`, Solidity NatSpec, and Mocha test suite written in English.
+- [x] **Exact Empirical Synchronization**: All gas figures match [`docs/evidence/gas-report.txt`](../evidence/gas-report.txt) (`SealedBidAuction` deploy `1,061,082`, `commitBid` avg `88,847`, `revealBid` avg `82,159`, `withdraw` avg `35,937`, `auctionEnd` avg `52,445`; `EnglishAuction` deploy `693,840`, `bid` avg `61,577`).
+- [x] **Verified Test & Coverage Evidence**: `33 passing (0 failing)` in [`docs/evidence/test-output.txt`](../evidence/test-output.txt) covering `20+` distinct custom error reverts, with `100%` Statements/Branches/Functions/Lines in [`docs/evidence/coverage-output.txt`](../evidence/coverage-output.txt).
+- [x] **Authentic Product Architecture**: Pure EIP-1193 MetaMask Web3 DApp connected to Ganache (`--miner.blockTime 2`) with dual-protocol tabs and `EN | VI` toggle (zero simulated wallet dropdowns or UI time-travel cheats).
