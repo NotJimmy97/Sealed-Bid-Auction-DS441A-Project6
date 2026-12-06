@@ -8,9 +8,8 @@
     "test": "hardhat test",
     "coverage": "hardhat coverage",
     "gas": "REPORT_GAS=true hardhat test",
-    "node": "ganache --chain.chainId 1337 --wallet.deterministic --wallet.totalAccounts 6",
+    "node": "ganache --chain.chainId 1337 --chain.networkId 1337 --wallet.deterministic --wallet.totalAccounts 6 --miner.blockTime 2",
     "deploy:ganache": "hardhat run scripts/deploy.js --network ganache",
-    "demo": "hardhat run scripts/demo-scenario.js --network ganache",
     "frontend": "npx -y http-server frontend -c-1 -p 5173"
   },
   "devDependencies": {

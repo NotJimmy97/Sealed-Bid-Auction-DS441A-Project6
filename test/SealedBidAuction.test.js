@@ -16,7 +16,7 @@ describe("SealedBidAuction", function () {
   }
 
   describe("Deployment", function () {
-    it("TC-SB-00: khởi tạo owner, beneficiary, deadline và pha Bidding", async function () {
+    it("TC-SB-00: initializes owner, beneficiary, deadlines, and Bidding phase", async function () {
       const { auction, owner, beneficiary } = await loadFixture(deployFixture);
       const deployedAt = BigInt(await time.latest());
 
@@ -27,7 +27,7 @@ describe("SealedBidAuction", function () {
       expect(await auction.currentPhase()).to.equal(Phase.Bidding);
     });
 
-    it("TC-SB-00b: currentPhase chuyển Bidding -> Reveal -> Ended theo thời gian", async function () {
+    it("TC-SB-00b: transitions currentPhase from Bidding -> Reveal -> Ended over time", async function () {
       const { auction } = await loadFixture(deployFixture);
       await time.increaseTo(await auction.biddingEnd());
       expect(await auction.currentPhase()).to.equal(Phase.Reveal);
@@ -35,19 +35,33 @@ describe("SealedBidAuction", function () {
       expect(await auction.currentPhase()).to.equal(Phase.Ended);
     });
 
-    it("TC-SB-00c: helper makeCommitment trả về bytes32 khác 0 và phụ thuộc bidder", async function () {
+    it("TC-SB-00c: makeCommitment returns a non-zero bytes32 hash bound to bidder and contract", async function () {
       const { auction, alice, bob } = await loadFixture(deployFixture);
       const secret = randomSecret();
       const value = ethers.parseEther("1");
       const a = makeCommitment(value, secret, alice.address, await auction.getAddress());
       const b = makeCommitment(value, secret, bob.address, await auction.getAddress());
       expect(a).to.match(/^0x[0-9a-f]{64}$/);
-      expect(a).to.not.equal(b); // chống copy commitment
+      expect(a).to.not.equal(b); // prevents commitment copy-and-replay
+    });
+
+    it("TC-SB-00d: reverts constructor on zero beneficiary or zero phase durations", async function () {
+      const [, , , , beneficiary] = await ethers.getSigners();
+      const Auction = await ethers.getContractFactory("SealedBidAuction");
+
+      await expect(Auction.deploy(BIDDING_DURATION, REVEAL_DURATION, ethers.ZeroAddress))
+        .to.be.revertedWithCustomError(Auction, "InvalidBeneficiary");
+
+      await expect(Auction.deploy(0n, REVEAL_DURATION, beneficiary.address))
+        .to.be.revertedWithCustomError(Auction, "InvalidDuration");
+
+      await expect(Auction.deploy(BIDDING_DURATION, 0n, beneficiary.address))
+        .to.be.revertedWithCustomError(Auction, "InvalidDuration");
     });
   });
 
   describe("Happy path", function () {
-    it("TC-SB-01: commit 3 bid -> reveal -> auctionEnd -> đúng winner -> losers & beneficiary withdraw", async function () {
+    it("TC-SB-01: commits 3 bids -> reveals -> ends auction -> settles winner, refunds, and beneficiary", async function () {
       const { auction, alice, bob, carol, beneficiary } = await loadFixture(deployFixture);
       const auctionAddr = await auction.getAddress();
 
@@ -133,7 +147,7 @@ describe("SealedBidAuction", function () {
   });
 
   describe("Phase guards (AC-QA-02)", function () {
-    it("TC-SB-02: commitBid sau biddingEnd revert TooLate", async function () {
+    it("TC-SB-02: reverts commitBid and cancelAuction with TooLate after biddingEnd", async function () {
       const { auction, owner, alice } = await loadFixture(deployFixture);
       const biddingEnd = await auction.biddingEnd();
       const commitment = makeCommitment(ethers.parseEther("1"), randomSecret(), alice.address, await auction.getAddress());
@@ -148,7 +162,7 @@ describe("SealedBidAuction", function () {
         .withArgs(biddingEnd);
     });
 
-    it("TC-SB-03: revealBid trước biddingEnd revert TooEarly", async function () {
+    it("TC-SB-03: reverts revealBid with TooEarly before biddingEnd", async function () {
       const { auction, alice } = await loadFixture(deployFixture);
       const biddingEnd = await auction.biddingEnd();
       const secret = randomSecret();
@@ -161,7 +175,7 @@ describe("SealedBidAuction", function () {
         .withArgs(biddingEnd);
     });
 
-    it("TC-SB-04: auctionEnd trước revealEnd revert TooEarly", async function () {
+    it("TC-SB-04: reverts auctionEnd with TooEarly before revealEnd", async function () {
       const { auction } = await loadFixture(deployFixture);
       const revealEnd = await auction.revealEnd();
 
@@ -175,7 +189,7 @@ describe("SealedBidAuction", function () {
         .withArgs(revealEnd);
     });
 
-    it("TC-SB-05: revealBid sau revealEnd revert TooLate", async function () {
+    it("TC-SB-05: reverts revealBid with TooLate at or after revealEnd", async function () {
       const { auction, alice } = await loadFixture(deployFixture);
       const revealEnd = await auction.revealEnd();
       const secret = randomSecret();
@@ -192,7 +206,7 @@ describe("SealedBidAuction", function () {
   });
 
   describe("Fraudulent reveal (AC-QA-03)", function () {
-    it("TC-SB-06: reveal sai secret revert InvalidReveal", async function () {
+    it("TC-SB-06: reverts revealBid with InvalidReveal when secret does not match", async function () {
       const { auction, alice } = await loadFixture(deployFixture);
       const secret1 = randomSecret();
       const secret2 = randomSecret();
@@ -206,7 +220,7 @@ describe("SealedBidAuction", function () {
         .to.be.revertedWithCustomError(auction, "InvalidReveal");
     });
 
-    it("TC-SB-07: reveal sai value revert InvalidReveal", async function () {
+    it("TC-SB-07: reverts revealBid with InvalidReveal when bid value does not match", async function () {
       const { auction, alice } = await loadFixture(deployFixture);
       const secret = randomSecret();
       const value1 = ethers.parseEther("1");
@@ -220,7 +234,7 @@ describe("SealedBidAuction", function () {
         .to.be.revertedWithCustomError(auction, "InvalidReveal");
     });
 
-    it("TC-SB-08: sao chép commitment của người khác -> reveal revert InvalidReveal", async function () {
+    it("TC-SB-08: reverts copied commitment from another bidder with InvalidReveal", async function () {
       const { auction, alice, attacker } = await loadFixture(deployFixture);
       const secretAlice = randomSecret();
       const valueAlice = ethers.parseEther("1");
@@ -236,7 +250,7 @@ describe("SealedBidAuction", function () {
         .to.be.revertedWithCustomError(auction, "InvalidReveal");
     });
 
-    it("TC-SB-09: deposit < value revert InsufficientDeposit", async function () {
+    it("TC-SB-09: reverts revealBid with InsufficientDeposit when deposit < value", async function () {
       const { auction, alice } = await loadFixture(deployFixture);
       const secret = randomSecret();
       const value = ethers.parseEther("2");
@@ -253,13 +267,13 @@ describe("SealedBidAuction", function () {
   });
 
   describe("Access control & withdrawal (AC-QA-04)", function () {
-    it("TC-SB-10: withdraw khi số dư 0 revert NothingToWithdraw", async function () {
+    it("TC-SB-10: reverts withdraw with NothingToWithdraw when balance is zero", async function () {
       const { auction, alice } = await loadFixture(deployFixture);
       await expect(auction.connect(alice).withdraw())
         .to.be.revertedWithCustomError(auction, "NothingToWithdraw");
     });
 
-    it("TC-SB-11: non-owner gọi pause/cancelAuction revert OwnableUnauthorizedAccount", async function () {
+    it("TC-SB-11: reverts non-owner calls to pause, unpause, and cancelAuction with OwnableUnauthorizedAccount", async function () {
       const { auction, alice } = await loadFixture(deployFixture);
 
       await expect(auction.connect(alice).pause())
@@ -275,7 +289,7 @@ describe("SealedBidAuction", function () {
         .withArgs(alice.address);
     });
 
-    it("TC-SB-12: commit lần 2 revert AlreadyCommitted", async function () {
+    it("TC-SB-12: rejects zero commitment, zero deposit, and duplicate commitBid (AlreadyCommitted)", async function () {
       const { auction, alice } = await loadFixture(deployFixture);
       const auctionAddr = await auction.getAddress();
       const commitment1 = makeCommitment(ethers.parseEther("1"), randomSecret(), alice.address, auctionAddr);
@@ -293,7 +307,7 @@ describe("SealedBidAuction", function () {
         .to.be.revertedWithCustomError(auction, "AlreadyCommitted");
     });
 
-    it("TC-SB-13: reveal lần 2 revert AlreadyRevealed", async function () {
+    it("TC-SB-13: rejects reveal without commitment (NoCommitment) and duplicate reveal (AlreadyRevealed)", async function () {
       const { auction, alice, bob } = await loadFixture(deployFixture);
       const secret = randomSecret();
       const value = ethers.parseEther("1");
@@ -312,11 +326,11 @@ describe("SealedBidAuction", function () {
         .to.be.revertedWithCustomError(auction, "AlreadyRevealed");
     });
 
-    it("TC-SB-14: auctionEnd lần 2 revert AuctionAlreadyEnded", async function () {
+    it("TC-SB-14: finalizes zero-bid auction cleanly and reverts second auctionEnd with AuctionAlreadyEnded", async function () {
       const { auction, beneficiary } = await loadFixture(deployFixture);
       await time.increaseTo(await auction.revealEnd());
 
-      // Also verifies auctionEnd when payout == 0 (no bids at all)
+      // Verifies auctionEnd when payout == 0 (no bids submitted)
       await expect(auction.auctionEnd())
         .to.emit(auction, "AuctionEnded")
         .withArgs(ethers.ZeroAddress, 0n);
@@ -330,7 +344,7 @@ describe("SealedBidAuction", function () {
   });
 
   describe("Edge cases", function () {
-    it("TC-SB-15: cọc chưa reveal bị tịch thu cho beneficiary khi auctionEnd", async function () {
+    it("TC-SB-15: forfeits unrevealed deposits to beneficiary upon auctionEnd", async function () {
       const { auction, alice, carol, beneficiary } = await loadFixture(deployFixture);
       const auctionAddr = await auction.getAddress();
 
@@ -345,7 +359,7 @@ describe("SealedBidAuction", function () {
       await auction.connect(carol).commitBid(comCarol, { value: depCarol });
 
       await time.increaseTo(await auction.biddingEnd());
-      // Only Alice reveals; Carol does not reveal
+      // Only Alice reveals; Carol fails to reveal
       await auction.connect(alice).revealBid(valAlice, secAlice);
 
       expect(await auction.unrevealedDeposits()).to.equal(depCarol);
@@ -357,7 +371,7 @@ describe("SealedBidAuction", function () {
       expect(await auction.pendingReturns(beneficiary.address)).to.equal(valAlice + depCarol);
     });
 
-    it("TC-SB-16: cancelAuction -> bidder rút lại toàn bộ cọc", async function () {
+    it("TC-SB-16: cancelAuction allows committed bidders to withdraw full deposits and blocks lifecycle actions", async function () {
       const { auction, owner, alice, bob } = await loadFixture(deployFixture);
       const auctionAddr = await auction.getAddress();
       const depAlice = ethers.parseEther("2");
@@ -400,7 +414,7 @@ describe("SealedBidAuction", function () {
         .to.be.revertedWithCustomError(auction, "AuctionCancelledError");
     });
 
-    it("TC-SB-17: paused chặn commitBid (EnforcedPause) nhưng withdraw vẫn chạy", async function () {
+    it("TC-SB-17: pause blocks commitBid and revealBid (EnforcedPause) while keeping withdraw open", async function () {
       const { auction, owner, alice, bob } = await loadFixture(deployFixture);
       const auctionAddr = await auction.getAddress();
 
@@ -436,7 +450,7 @@ describe("SealedBidAuction", function () {
         .withArgs(alice.address, aliceRefund);
     });
 
-    it("TC-SB-18: hợp đồng tấn công reentrancy không rút được 2 lần", async function () {
+    it("TC-SB-18: blocks reentrancy attack on withdraw and preserves balance accounting invariant", async function () {
       const { auction, alice } = await loadFixture(deployFixture);
       const auctionAddr = await auction.getAddress();
 
@@ -456,7 +470,7 @@ describe("SealedBidAuction", function () {
       const comAlice = makeCommitment(valAlice, secAlice, alice.address, auctionAddr);
       await auction.connect(alice).commitBid(comAlice, { value: valAlice });
 
-      // Attacker commits deposit=2 ETH, value=1 ETH (so 1 ETH refund on reveal)
+      // Attacker commits deposit=2 ETH, value=1 ETH (1 ETH refund on reveal)
       const valAttacker = ethers.parseEther("1");
       const depAttacker = ethers.parseEther("2");
       const secAttacker = randomSecret();
@@ -488,14 +502,14 @@ describe("SealedBidAuction", function () {
       await expect(rejecterContract.triggerWithdraw(auctionAddr))
         .to.be.revertedWithCustomError(auction, "TransferFailed");
 
-      // Invariant INV-1 holds: balance >= P + U + H
+      // Solvency invariant INV-1 holds: balance == P + U + H
       const P = (await auction.pendingReturns(attackerAddr)) + (await auction.pendingReturns(rejecterAddr));
       const U = await auction.unrevealedDeposits();
       const H = await auction.highestBid();
       expect(await ethers.provider.getBalance(auctionAddr)).to.equal(P + U + H);
     });
 
-    it("TC-SB-19: bid bằng nhau -> người reveal trước giữ highestBid", async function () {
+    it("TC-SB-19: breaks equal-bid ties in favor of the earlier revealer (FCFS)", async function () {
       const { auction, alice, bob } = await loadFixture(deployFixture);
       const auctionAddr = await auction.getAddress();
 

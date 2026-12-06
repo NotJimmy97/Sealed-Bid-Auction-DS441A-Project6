@@ -20,7 +20,7 @@ module.exports = {
     ganache: {
       url: GANACHE_RPC_URL,
       chainId: 1337,
-      // Không khai báo PRIVATE_KEYS -> dùng unlocked accounts của Ganache node.
+      // When PRIVATE_KEYS is empty, Hardhat uses the unlocked accounts exposed by Ganache.
       ...(PRIVATE_KEYS.length ? { accounts: PRIVATE_KEYS } : {}),
     },
   },

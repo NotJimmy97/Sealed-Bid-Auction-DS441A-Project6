@@ -7,27 +7,28 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {IAuction} from "./interfaces/IAuction.sol";
 
-/// @title SealedBidAuction - Đấu giá kín Commit-Reveal (Project 6, Team 21)
+/// @title SealedBidAuction - Commit-Reveal First-Price Sealed-Bid Auction (Project 6, Team 21)
 /// @author Team 21
-/// @notice Pha Bidding: gửi commitment + đặt cọc. Pha Reveal: tiết lộ (value, secret).
-///         Kết thúc: auctionEnd() ghi có cho beneficiary; mọi khoản hoàn tiền rút qua withdraw().
-/// @dev Commitment = keccak256(abi.encodePacked(uint256 value, bytes32 secret, address bidder, address auction)).
-///      Bind `bidder` + `address(this)` để chặn sao chép/replay commitment của người khác.
-///      Pha (FSM) suy ra từ block.timestamp + cờ `ended`/`cancelled`, không cần owner chuyển pha.
+/// @notice Bidding phase: bidders submit a cryptographic commitment along with an ETH deposit.
+///         Reveal phase: bidders disclose `(value, secret)` to validate their bid.
+///         Settlement: `auctionEnd()` credits proceeds to `beneficiary`; all refunds use `withdraw()`.
+/// @dev Commitment = `keccak256(abi.encodePacked(uint256 value, bytes32 secret, address bidder, address auction))`.
+///      Binding `bidder` and `address(this)` prevents commitment copying and cross-contract replay attacks.
+///      Lifecycle phases (FSM) derive deterministically from `block.timestamp` and `ended`/`cancelled` flags.
 contract SealedBidAuction is IAuction, Ownable, Pausable, ReentrancyGuard {
     // ------------------------------------------------------------------
     // Types
     // ------------------------------------------------------------------
 
-    /// @notice Một lượt bid đã cam kết.
-    /// @dev Packing: commitment (slot 0, 32B) | deposit uint96 (12B) + revealed bool (1B) (slot 1) => 2 slots thay vì 3.
+    /// @notice Represents a single committed bid.
+    /// @dev Storage packing: `commitment` (slot 0, 32B) | `deposit` uint96 (12B) + `revealed` bool (1B) (slot 1) => 2 slots instead of 3.
     struct Bid {
         bytes32 commitment;
         uint96 deposit;
         bool revealed;
     }
 
-    /// @notice Các pha của phiên đấu giá.
+    /// @notice Lifecycle phases of the sealed-bid auction.
     enum Phase {
         Bidding,
         Reveal,
@@ -36,51 +37,58 @@ contract SealedBidAuction is IAuction, Ownable, Pausable, ReentrancyGuard {
     }
 
     // ------------------------------------------------------------------
-    // Immutable config (không tốn SLOAD)
+    // Immutable configuration (embedded in bytecode, zero SLOAD cost)
     // ------------------------------------------------------------------
 
-    /// @notice Người nhận tiền thắng + tiền cọc bị tịch thu.
+    /// @notice Recipient of the winning bid and any forfeited unrevealed deposits.
     address payable public immutable beneficiary;
-    /// @notice Hết pha Bidding (unix timestamp).
+    /// @notice Unix timestamp marking the end of the Bidding phase.
     uint256 public immutable biddingEnd;
-    /// @notice Hết pha Reveal (unix timestamp).
+    /// @notice Unix timestamp marking the end of the Reveal phase.
     uint256 public immutable revealEnd;
 
     // ------------------------------------------------------------------
     // State
     // ------------------------------------------------------------------
 
-    /// @notice Bid của mỗi địa chỉ (tối đa 1 bid / địa chỉ).
+    /// @notice Committed bid per bidder address (at most one bid per address).
     mapping(address => Bid) public bids;
-    /// @notice Người đang giữ giá cao nhất đã reveal.
-    /// @dev highestBidder (20B) + ended (1B) + cancelled (1B) dùng chung 1 slot.
+    /// @notice Address of the current highest revealed bidder.
+    /// @dev `highestBidder` (20B) + `ended` (1B) + `cancelled` (1B) pack into a single 32-byte storage slot.
     address public highestBidder;
-    /// @notice auctionEnd() đã được gọi.
+    /// @notice True once `auctionEnd()` has been executed.
     bool public ended;
-    /// @notice Owner đã hủy phiên trong pha Bidding.
+    /// @notice True if the owner cancelled the auction during the Bidding phase.
     bool public cancelled;
-    /// @notice Giá cao nhất đã reveal (wei).
+    /// @notice Highest valid revealed bid amount in wei.
     uint256 public highestBid;
-    /// @notice Tổng tiền cọc của các bid chưa reveal (bị tịch thu khi auctionEnd).
+    /// @notice Aggregate ETH deposit across all unrevealed commitments (forfeited to `beneficiary` at `auctionEnd()`).
     uint256 public unrevealedDeposits;
     /// @inheritdoc IAuction
     mapping(address => uint256) public pendingReturns;
 
     // ------------------------------------------------------------------
-    // Events (HighestBidIncreased, AuctionEnded, Withdrawal kế thừa từ IAuction)
+    // Events (HighestBidIncreased, AuctionEnded, Withdrawal, AuctionCancelled inherited from IAuction)
     // ------------------------------------------------------------------
 
-    /// @notice Một commitment mới được ghi nhận.
+    /// @notice Emitted when a bidder records a sealed commitment and deposit.
+    /// @param bidder Address of the committing bidder.
+    /// @param commitment Keccak-256 commitment hash.
+    /// @param deposit ETH deposit sent with the commitment in wei.
     event BidCommitted(address indexed bidder, bytes32 commitment, uint256 deposit);
-    /// @notice Một bid được reveal hợp lệ.
+
+    /// @notice Emitted when a bidder validly reveals their bid.
+    /// @param bidder Address of the revealing bidder.
+    /// @param value Revealed bid value in wei.
+    /// @param isHighest True if this bid became the new `highestBid`.
     event BidRevealed(address indexed bidder, uint256 value, bool isHighest);
-    /// @notice Owner hủy phiên.
-    event AuctionCancelled();
 
     // ------------------------------------------------------------------
-    // Custom errors (rẻ gas hơn require string)
+    // Custom errors (cheaper deployment & runtime gas than revert strings)
     // ------------------------------------------------------------------
 
+    error InvalidBeneficiary();
+    error InvalidDuration();
     error TooEarly(uint256 deadline);
     error TooLate(uint256 deadline);
     error ZeroCommitment();
@@ -99,19 +107,19 @@ contract SealedBidAuction is IAuction, Ownable, Pausable, ReentrancyGuard {
     // Modifiers
     // ------------------------------------------------------------------
 
-    /// @dev Revert TooLate nếu block.timestamp >= deadline.
+    /// @dev Reverts with `TooLate` if `block.timestamp >= deadline`.
     modifier onlyBefore(uint256 deadline) {
         if (block.timestamp >= deadline) revert TooLate(deadline);
         _;
     }
 
-    /// @dev Revert TooEarly nếu block.timestamp < deadline.
+    /// @dev Reverts with `TooEarly` if `block.timestamp < deadline`.
     modifier onlyAfter(uint256 deadline) {
         if (block.timestamp < deadline) revert TooEarly(deadline);
         _;
     }
 
-    /// @dev Revert nếu phiên đã bị hủy.
+    /// @dev Reverts with `AuctionCancelledError` if the auction has been cancelled.
     modifier notCancelled() {
         if (cancelled) revert AuctionCancelledError();
         _;
@@ -121,12 +129,14 @@ contract SealedBidAuction is IAuction, Ownable, Pausable, ReentrancyGuard {
     // Constructor
     // ------------------------------------------------------------------
 
-    /// @param biddingDuration Độ dài pha Bidding (giây).
-    /// @param revealDuration Độ dài pha Reveal (giây).
-    /// @param beneficiary_ Người nhận tiền thắng.
+    /// @param biddingDuration Duration of the Bidding phase in seconds (must be > 0).
+    /// @param revealDuration Duration of the Reveal phase in seconds (must be > 0).
+    /// @param beneficiary_ Address receiving the winning proceeds (must not be zero address).
     constructor(uint256 biddingDuration, uint256 revealDuration, address payable beneficiary_)
         Ownable(msg.sender)
     {
+        if (beneficiary_ == address(0)) revert InvalidBeneficiary();
+        if (biddingDuration == 0 || revealDuration == 0) revert InvalidDuration();
         beneficiary = beneficiary_;
         biddingEnd = block.timestamp + biddingDuration;
         revealEnd = biddingEnd + revealDuration;
@@ -136,8 +146,9 @@ contract SealedBidAuction is IAuction, Ownable, Pausable, ReentrancyGuard {
     // Views
     // ------------------------------------------------------------------
 
-    /// @notice Pha hiện tại suy ra từ thời gian và cờ trạng thái.
-    /// @dev Trả về Ended ngay khi block.timestamp >= revealEnd, kể cả khi auctionEnd() chưa được gọi.
+    /// @notice Returns the current lifecycle phase derived from block timestamp and state flags.
+    /// @dev Returns `Phase.Ended` as soon as `block.timestamp >= revealEnd`, even before `auctionEnd()` is called.
+    /// @return Current `Phase` enum value.
     function currentPhase() public view returns (Phase) {
         if (cancelled) return Phase.Cancelled;
         if (ended || block.timestamp >= revealEnd) return Phase.Ended;
@@ -149,8 +160,8 @@ contract SealedBidAuction is IAuction, Ownable, Pausable, ReentrancyGuard {
     // Bidding phase
     // ------------------------------------------------------------------
 
-    /// @notice Gửi commitment kèm tiền cọc. Nên đặt cọc > value để che giấu giá.
-    /// @param commitment keccak256(abi.encodePacked(value, secret, msg.sender, address(this))).
+    /// @notice Submits a sealed bid commitment with an ETH deposit. Bidders may over-deposit (`deposit > value`) to mask bid size.
+    /// @param commitment `keccak256(abi.encodePacked(value, secret, msg.sender, address(this)))`.
     function commitBid(bytes32 commitment)
         external
         payable
@@ -171,9 +182,9 @@ contract SealedBidAuction is IAuction, Ownable, Pausable, ReentrancyGuard {
     // Reveal phase
     // ------------------------------------------------------------------
 
-    /// @notice Tiết lộ bid. Hash phải khớp commitment đã lưu và deposit >= value.
-    /// @param value Giá bid thật (wei).
-    /// @param secret Salt 32 byte đã dùng khi commit.
+    /// @notice Reveals a previously committed bid. Recomputed hash must match `commitment` and `deposit >= value`.
+    /// @param value True bid amount in wei.
+    /// @param secret 32-byte random salt used when constructing the commitment.
     function revealBid(uint256 value, bytes32 secret)
         external
         whenNotPaused
@@ -208,11 +219,11 @@ contract SealedBidAuction is IAuction, Ownable, Pausable, ReentrancyGuard {
     }
 
     // ------------------------------------------------------------------
-    // End & withdrawal
+    // Settlement & withdrawal
     // ------------------------------------------------------------------
 
     /// @inheritdoc IAuction
-    /// @dev Ai cũng gọi được sau revealEnd. Cọc chưa reveal bị tịch thu cho beneficiary.
+    /// @dev Callable by anyone after `revealEnd`. Unrevealed deposits are forfeited to `beneficiary`.
     function auctionEnd() external onlyAfter(revealEnd) notCancelled {
         if (ended) revert AuctionAlreadyEnded();
         ended = true;
@@ -225,7 +236,7 @@ contract SealedBidAuction is IAuction, Ownable, Pausable, ReentrancyGuard {
     }
 
     /// @inheritdoc IAuction
-    /// @dev Vẫn hoạt động khi paused. CEI: zero số dư trước khi chuyển ETH.
+    /// @dev Remains available even while paused so user funds are never locked. Follows CEI before external ETH call.
     function withdraw() external nonReentrant {
         uint256 amount = pendingReturns[msg.sender];
         if (cancelled) {
@@ -246,21 +257,21 @@ contract SealedBidAuction is IAuction, Ownable, Pausable, ReentrancyGuard {
     }
 
     // ------------------------------------------------------------------
-    // Admin
+    // Admin controls
     // ------------------------------------------------------------------
 
-    /// @notice Hủy phiên (chỉ trong pha Bidding). Người đã commit rút lại cọc qua withdraw().
+    /// @notice Cancels the auction during the Bidding phase. Committed bidders reclaim full deposits via `withdraw()`.
     function cancelAuction() external onlyOwner notCancelled onlyBefore(biddingEnd) {
         cancelled = true;
         emit AuctionCancelled();
     }
 
-    /// @notice Dừng khẩn cấp commit/reveal. withdraw() vẫn mở.
+    /// @notice Emergency circuit breaker halting `commitBid` and `revealBid`; `withdraw()` remains open.
     function pause() external onlyOwner {
         _pause();
     }
 
-    /// @notice Mở lại sau dừng khẩn cấp.
+    /// @notice Lifts the emergency pause.
     function unpause() external onlyOwner {
         _unpause();
     }

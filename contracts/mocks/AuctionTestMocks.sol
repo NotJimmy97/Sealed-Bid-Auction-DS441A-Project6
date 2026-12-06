@@ -5,29 +5,29 @@ import {IAuction} from "../interfaces/IAuction.sol";
 import {SealedBidAuction} from "../SealedBidAuction.sol";
 import {EnglishAuction} from "../EnglishAuction.sol";
 
-/// @title ReentrancyAttacker - Hợp đồng giả lập tấn công tái nhập vào withdraw()
-/// @notice Dùng cho kiểm thử bảo mật TC-SB-18 (AC-SC-04).
+/// @title ReentrancyAttacker - Malicious Receiver Simulating Reentrancy Against `withdraw()`
+/// @notice Used in security test suites (TC-SB-18, TC-EN-03) to verify `nonReentrant` and CEI protections.
 contract ReentrancyAttacker {
     IAuction public target;
     bool public attacking;
     uint256 public reenterCount;
 
-    /// @notice Gửi commitBid vào SealedBidAuction.
+    /// @notice Forwards a `commitBid` call to `SealedBidAuction`.
     function commit(SealedBidAuction auction, bytes32 commitment) external payable {
         auction.commitBid{value: msg.value}(commitment);
     }
 
-    /// @notice Gửi revealBid vào SealedBidAuction.
+    /// @notice Forwards a `revealBid` call to `SealedBidAuction`.
     function reveal(SealedBidAuction auction, uint256 value, bytes32 secret) external {
         auction.revealBid(value, secret);
     }
 
-    /// @notice Đặt giá trên EnglishAuction.
+    /// @notice Places a public bid on `EnglishAuction`.
     function bid(EnglishAuction auction) external payable {
         auction.bid{value: msg.value}();
     }
 
-    /// @notice Kích hoạt rút tiền kèm cờ tấn công tái nhập.
+    /// @notice Initiates `withdraw()` with the reentrancy attack flag armed.
     function attackWithdraw(IAuction auction) external {
         target = auction;
         attacking = true;
@@ -35,7 +35,7 @@ contract ReentrancyAttacker {
         attacking = false;
     }
 
-    /// @dev Khi nhận ETH từ withdraw(), cố gắng gọi ngược lại target.withdraw().
+    /// @dev Attempts to re-enter `target.withdraw()` upon receiving ETH.
     receive() external payable {
         if (attacking) {
             attacking = false;
@@ -45,30 +45,30 @@ contract ReentrancyAttacker {
     }
 }
 
-/// @title EthRejecter - Hợp đồng từ chối nhận ETH để kiểm thử nhánh lỗi TransferFailed()
-/// @notice Dùng để kiểm thử đường revert TransferFailed() trong withdraw().
+/// @title EthRejecter - Contract Rejecting Incoming ETH Transfers to Exercise `TransferFailed()`
+/// @notice Used to verify Pull-Payment isolation and `TransferFailed()` revert behavior in `withdraw()`.
 contract EthRejecter {
-    /// @notice Gửi commitBid vào SealedBidAuction.
+    /// @notice Forwards a `commitBid` call to `SealedBidAuction`.
     function commit(SealedBidAuction auction, bytes32 commitment) external payable {
         auction.commitBid{value: msg.value}(commitment);
     }
 
-    /// @notice Gửi revealBid vào SealedBidAuction.
+    /// @notice Forwards a `revealBid` call to `SealedBidAuction`.
     function reveal(SealedBidAuction auction, uint256 value, bytes32 secret) external {
         auction.revealBid(value, secret);
     }
 
-    /// @notice Đặt giá trên EnglishAuction.
+    /// @notice Places a public bid on `EnglishAuction`.
     function bid(EnglishAuction auction) external payable {
         auction.bid{value: msg.value}();
     }
 
-    /// @notice Gọi withdraw() từ hợp đồng không nhận ETH -> kích hoạt TransferFailed().
+    /// @notice Calls `withdraw()` from a contract that rejects ETH, triggering `TransferFailed()`.
     function triggerWithdraw(IAuction auction) external {
         auction.withdraw();
     }
 
-    /// @dev Luôn revert khi nhận ETH.
+    /// @dev Always reverts on incoming ETH transfers.
     receive() external payable {
         revert("EthRejecter: cannot accept ETH");
     }

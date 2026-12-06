@@ -1,6 +1,6 @@
 /**
- * Deploy SealedBidAuction + EnglishAuction, ghi địa chỉ + ABI vào frontend/src/contracts.json.
- * Dùng: npx hardhat run scripts/deploy.js --network ganache
+ * Deploys SealedBidAuction and EnglishAuction, writing addresses, ABIs, and config to frontend/src/contracts.json.
+ * Usage: npx hardhat run scripts/deploy.js --network ganache
  */
 const fs = require("fs");
 const path = require("path");
@@ -9,13 +9,13 @@ const { ethers } = hre;
 
 async function main() {
   const [deployer] = await ethers.getSigners();
-  const biddingDuration = BigInt(process.env.BIDDING_DURATION || 300);
-  const revealDuration = BigInt(process.env.REVEAL_DURATION || 300);
+  const biddingDuration = BigInt(process.env.BIDDING_DURATION || 60);
+  const revealDuration = BigInt(process.env.REVEAL_DURATION || 60);
   const minIncrement = ethers.parseEther(process.env.MIN_INCREMENT || "0.01");
   const beneficiary = process.env.BENEFICIARY || deployer.address;
 
-  console.log(`Network   : ${hre.network.name}`);
-  console.log(`Deployer  : ${deployer.address}`);
+  console.log(`Network    : ${hre.network.name}`);
+  console.log(`Deployer   : ${deployer.address}`);
   console.log(`Beneficiary: ${beneficiary}`);
 
   const sealed = await ethers.deployContract("SealedBidAuction", [biddingDuration, revealDuration, beneficiary]);
@@ -27,6 +27,12 @@ async function main() {
   const out = {
     chainId: Number(chainId),
     deployedAt: new Date().toISOString(),
+    config: {
+      biddingDuration: Number(biddingDuration),
+      revealDuration: Number(revealDuration),
+      minIncrement: ethers.formatEther(minIncrement),
+      beneficiary,
+    },
     sealedBidAuction: {
       address: await sealed.getAddress(),
       abi: (await hre.artifacts.readArtifact("SealedBidAuction")).abi,
