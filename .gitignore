@@ -9,3 +9,4 @@ typechain-types/
 gasReporterOutput.json
 .playwright-mcp/
 frontend/src/contracts.json
+docs/report/presentation-script-en.md
